@@ -52,7 +52,7 @@ defmodule Ussd.MixProject do
   defp docs do
     [
       main: "readme",
-      extras: ["README.md", "GUIDE.md", "CHANGELOG.md"],
+      extras: ["README.md", "GUIDE.md", "CHANGELOG.md", "LICENSE"],
       groups_for_modules: [
         Core: [Ussd, Ussd.Context, Ussd.Menu, Ussd.Record, Ussd.ContinuingMode],
         "Flow contracts": [

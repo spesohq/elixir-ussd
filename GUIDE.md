@@ -55,7 +55,7 @@ whatever your gateway expects.
 
 ## Context
 
-`Ussd.Context` is the read-only value every `render/1`, `Ussd.Action.execute/1`, and
+`Ussd.Context` is the read-only value every `render/1`, `c:Ussd.Action.execute/1`, and
 `transition`/`back`/`paginate` callback receives.
 
 ```elixir
@@ -162,7 +162,7 @@ gives you the rendered text - useful when a `truncate/2` decision needs to measu
 
 A decision is a struct plus a `Ussd.Decision.decide/2` implementation - something that
 looks at the caller's raw input string and says yes or no. They're used everywhere routing
-happens: `transition/2`, `back/2`, `paginate/2`, `truncate/2`, and `Ussd.ContinueState.confirm/0`.
+happens: `transition/2`, `back/2`, `paginate/2`, `truncate/2`, and `c:Ussd.ContinueState.confirm/0`.
 
 | Module | Matches when input... |
 |---|---|

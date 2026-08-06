@@ -10,17 +10,19 @@ shim, since 0.1.2's own generator produced code that didn't run. If you have a p
 ### Fixed
 
 - The `mix phx.gen.ussd.state` generator produced a `before_render/1` that didn't match what
-  `Ussd.Machine` actually called (`before_render/2`) - every generated state crashed. The
-  new generators (`mix ussd.gen.*`) produce code that matches the current engine.
-- `Ussd.Decision.between/3` compared USSD input as strings (`"10" <= "9"` is true
-  lexicographically), silently breaking range matching once a menu had 10+ options. The new
-  `Ussd.Decisions.Between` and friends compare numerically when both sides look numeric.
+  0.1.2's `Ussd.Machine` (removed in this release) actually called (`before_render/2`) -
+  every generated state crashed. The new generators (`mix ussd.gen.*`) produce code that
+  matches the current engine.
+- 0.1.2's Ussd.Decision.between/3 (removed in this release) compared USSD input as strings
+  (`"10" <= "9"` is true lexicographically), silently breaking range matching once a menu had
+  10+ options. The new `Ussd.Decisions.Between` and friends compare numerically when both
+  sides look numeric.
 - Session state (`Ussd.Record` in 0.1.2) had no expiry at all and was only ever cleared when
   a flow explicitly returned a `"prompt"` action, so abandoned sessions accumulated in an
   ETS table forever. `Ussd.Cache.ETS` now expires entries on a real TTL, both lazily on read
   and via a periodic sweep, and the engine gives its own bookkeeping a default TTL
   (`config :ussd, :session_ttl`, default 300s) so this happens automatically.
-- `Ussd.Application` started its `GenServer` directly instead of under a `Supervisor`, so a
+- Ussd.Application started its `GenServer` directly instead of under a `Supervisor`, so a
   crash there took the whole application down with no restart. It now starts under a real
   one-for-one supervisor.
 - The library depended on all of Phoenix (`{:phoenix, "~> 1.6.6"}`) just for one generator's

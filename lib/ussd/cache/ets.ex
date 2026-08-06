@@ -20,7 +20,7 @@ defmodule Ussd.Cache.ETS do
   @doc """
   Starts the cache's supervised GenServer. Accepts `:sweep_interval` (milliseconds)
   to override `config :ussd, :cache_sweep_interval` for this one process - normally
-  you don't call this yourself; `Ussd.Application` starts it as part of the app's
+  you don't call this yourself; Ussd.Application starts it as part of the app's
   supervision tree.
   """
   @spec start_link(keyword()) :: GenServer.on_start()

@@ -31,7 +31,7 @@ defmodule Ussd.Context do
 
   @doc """
   Attaches arbitrary extra values (e.g. the phone's network, a request header) that
-  `render/1`, `Ussd.Action.execute/1` and `transition`/`back`/`paginate` callbacks
+  `render/1`, `c:Ussd.Action.execute/1` and `transition`/`back`/`paginate` callbacks
   can read back via `get/2`. Replaces any bag set previously - it isn't merged.
   """
   @spec with_bag(t(), map()) :: t()
