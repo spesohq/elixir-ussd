@@ -1,0 +1,8 @@
+defmodule <%= @module %> do
+  @behaviour Ussd.Response
+
+  @impl Ussd.Response
+  def respond(_context, message, terminating?) do
+    %{"message" => message, "terminating" => terminating?}
+  end
+end

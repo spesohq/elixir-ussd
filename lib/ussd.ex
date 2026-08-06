@@ -1,5 +1,487 @@
 defmodule Ussd do
   @moduledoc """
-  Documentation for `Ussd`.
+  Build a USSD (Unstructured Supplementary Service Data) request/response cycle out
+  of `Ussd.State` modules.
+
+      alias Ussd.Context
+
+      context = Context.new(session_id, phone_number, input)
+
+      Ussd.build(context)
+      |> Ussd.use_initial_state(MyApp.States.Welcome)
+      |> Ussd.use_response(&Ussd.Responses.AfricasTalking.respond/3)
+      |> Ussd.run()
+
+  Each call into `run/1` resolves exactly one screen: it looks up (or starts) the
+  session behind `context`, asks the current `Ussd.State` which `transition/2` (or
+  `back/2`/`paginate/1`) matches `context.input`, renders the resulting state's menu,
+  and formats it via whatever was passed to `use_response/2`.
   """
+
+  alias Ussd.{Context, ContinuingMode, Decision, Record}
+
+  alias Ussd.Exceptions.{
+    ActiveStateNotFoundError,
+    InvalidConfiguratorError,
+    InvalidContinueStateError,
+    InvalidContinuingModeError,
+    InvalidExceptionHandlerError,
+    InvalidInitialStateError,
+    InvalidResponseError,
+    InvalidStateError,
+    NextStateNotFoundError,
+    NoInitialStateProvidedError
+  }
+
+  @init "__init__"
+  @heal "__heal__"
+  @spur "__spur__"
+  @halt "__halt__"
+  @curb "__curb__"
+  @live "__live__"
+  @stack "__stack__"
+
+  defstruct context: nil,
+            store: nil,
+            continuing_mode: :start,
+            continuing_ttl: nil,
+            continuing_state: nil,
+            initial_state: nil,
+            response: nil,
+            exception_handler: nil
+
+  @type t :: %__MODULE__{
+          context: Context.t(),
+          store: module() | nil,
+          continuing_mode: ContinuingMode.t(),
+          continuing_ttl: pos_integer() | nil,
+          continuing_state: module() | nil,
+          initial_state: module() | nil,
+          response: (Context.t(), String.t(), boolean() -> term()),
+          exception_handler: (Exception.t() -> String.t())
+        }
+
+  @doc "Starts a builder for the given request context."
+  @spec build(Context.t()) :: t()
+  def build(%Context{} = context) do
+    %__MODULE__{
+      context: context,
+      response: fn _context, message, terminating? -> %{message: message, terminating: terminating?} end,
+      exception_handler: &Exception.message/1
+    }
+  end
+
+  @doc """
+  Sets the state (or action) a brand-new session starts in. Required before `run/1`
+  unless the session is already live.
+  """
+  @spec use_initial_state(t(), module()) :: t()
+  def use_initial_state(%__MODULE__{} = ussd, module) when is_atom(module) do
+    if implements?(module, Ussd.State) or implements?(module, Ussd.Action) do
+      %{ussd | initial_state: module}
+    else
+      raise InvalidInitialStateError, module: module
+    end
+  end
+
+  @doc """
+  Configures resumable-session behavior for redials:
+
+    * `:start` (default) - every dial is a brand-new session.
+    * `:continue` - a redial silently resumes the previous session, kept alive for
+      `ttl` after each response.
+    * `:confirm` - a redial is routed to `continuing_state` (a module using
+      `Ussd.State, continue: true`), which asks the caller whether to resume.
+  """
+  @spec use_continuing_state(t(), ContinuingMode.t(), pos_integer() | nil, module() | nil) :: t()
+  def use_continuing_state(%__MODULE__{} = ussd, mode, ttl \\ nil, continuing_state \\ nil) do
+    unless ContinuingMode.valid?(mode), do: raise(InvalidContinuingModeError, mode: mode)
+
+    if mode == :confirm and not valid_continue_state?(continuing_state) do
+      raise InvalidContinueStateError, module: continuing_state
+    end
+
+    %{ussd | continuing_mode: mode, continuing_ttl: ttl, continuing_state: continuing_state}
+  end
+
+  @doc "Applies shared setup from a `Ussd.Configurator` module."
+  @spec use_configurator(t(), module()) :: t()
+  def use_configurator(%__MODULE__{} = ussd, module) when is_atom(module) do
+    if implements?(module, Ussd.Configurator) do
+      module.configure(ussd)
+    else
+      raise InvalidConfiguratorError, module: module
+    end
+  end
+
+  @doc "Sets how the final message is formatted: a `Ussd.Response` module, or a 3-arity `(context, message, terminating? -> term)` function."
+  @spec use_response(t(), module() | (Context.t(), String.t(), boolean() -> term())) :: t()
+  def use_response(%__MODULE__{} = ussd, response) when is_function(response, 3) do
+    %{ussd | response: response}
+  end
+
+  def use_response(%__MODULE__{} = ussd, module) when is_atom(module) do
+    if implements?(module, Ussd.Response) do
+      %{ussd | response: &module.respond/3}
+    else
+      raise InvalidResponseError, value: module
+    end
+  end
+
+  @doc "Sets how an unhandled exception becomes a caller-visible message: a `Ussd.ExceptionHandler` module, or a 1-arity `(exception -> message)` function."
+  @spec use_exception_handler(t(), module() | (Exception.t() -> String.t())) :: t()
+  def use_exception_handler(%__MODULE__{} = ussd, handler) when is_function(handler, 1) do
+    %{ussd | exception_handler: handler}
+  end
+
+  def use_exception_handler(%__MODULE__{} = ussd, module) when is_atom(module) do
+    if implements?(module, Ussd.ExceptionHandler) do
+      %{ussd | exception_handler: &module.handle/1}
+    else
+      raise InvalidExceptionHandlerError, value: module
+    end
+  end
+
+  @doc "Overrides which `Ussd.Cache` implementation backs this session's `Ussd.Record` (defaults to `config :ussd, :cache`)."
+  @spec use_store(t(), module()) :: t()
+  def use_store(%__MODULE__{} = ussd, cache_module) when is_atom(cache_module) do
+    %{ussd | store: cache_module}
+  end
+
+  @doc "Resolves one screen and returns whatever `use_response/2`'s formatter produces."
+  @spec run(t()) :: term()
+  def run(%__MODULE__{} = ussd) do
+    {message, terminating?, record} =
+      try do
+        operate(ussd)
+      rescue
+        exception -> bail(ussd, exception)
+      end
+
+    if terminating? do
+      :telemetry.execute([:ussd, :session, :terminated], %{}, %{context: ussd.context})
+    end
+
+    if ussd.continuing_mode != :start do
+      handle_continuing_spur(record, terminating?, ussd.continuing_ttl)
+    end
+
+    ussd.response.(ussd.context, message, terminating?)
+  end
+
+  defp operate(%__MODULE__{context: context} = ussd) do
+    record = Record.new(Context.uid(context), Context.gid(context), ussd.store)
+
+    heal_pending_session(ussd, record)
+
+    record =
+      case Record.get(record, @heal) do
+        nil -> record
+        healed_uid -> Record.new(healed_uid, Context.gid(context), ussd.store)
+      end
+
+    apply_locale(record)
+
+    resolved_state =
+      cond do
+        Record.has?(record, @init) ->
+          live = Record.get(record, @live) || raise ActiveStateNotFoundError
+          live |> next_state(context, record) |> actionable(context) |> tap(&track(record, @live, &1))
+
+        ussd.continuing_mode == :confirm and not Record.has?(record, @curb) and
+            Record.has?(record, @spur, public: true) ->
+          track(record, @halt, true)
+          ussd.continuing_state
+
+        true ->
+          initial_state = ussd.initial_state || raise NoInitialStateProvidedError
+          next = actionable(initial_state, context)
+          track_many(record, %{@live => next, @init => true})
+
+          if ussd.continuing_mode != :start do
+            Record.set(record, @spur, Context.uid(context), ttl: ussd.continuing_ttl, public: true)
+          end
+
+          next
+      end
+
+    apply_locale(record)
+
+    menu = resolved_state.render(context)
+
+    :telemetry.execute([:ussd, :state, :entered], %{}, %{state: resolved_state, context: context})
+
+    {content, more?} = limit(resolved_state, menu, record)
+
+    {String.trim(content), terminating?(resolved_state, more?, context), record}
+  end
+
+  defp heal_pending_session(%__MODULE__{continuing_mode: :continue} = _ussd, record) do
+    spur = Record.get(record, @spur, nil, public: true)
+
+    if not Record.has?(record, @curb) and spur do
+      track_many(record, %{@heal => spur, @curb => true})
+    end
+  end
+
+  defp heal_pending_session(%__MODULE__{continuing_mode: :confirm} = ussd, record) do
+    spur = Record.get(record, @spur, nil, public: true)
+
+    if Record.has?(record, @halt) and spur do
+      continuing_state = ussd.continuing_state
+
+      unless valid_continue_state?(continuing_state) do
+        raise InvalidContinueStateError, module: continuing_state
+      end
+
+      Record.forget(record, @halt)
+      track(record, @curb, true)
+
+      if Decision.decide(continuing_state.confirm(), Context.input(ussd.context)) do
+        track(record, @heal, spur)
+      end
+    end
+  end
+
+  defp heal_pending_session(_ussd, _record), do: :ok
+
+  defp next_state(state_module, context, record) do
+    input = Context.input(context)
+
+    [&try_truncate/4, &try_paginate/4, &try_back/4, &try_transition/4]
+    |> Enum.reduce_while(:no_match, fn trial, :no_match ->
+      case trial.(state_module, context, record, input) do
+        {:matched, next} -> {:halt, {:matched, next}}
+        :no_match -> {:cont, :no_match}
+      end
+    end)
+    |> case do
+      {:matched, next} -> next
+      :no_match -> raise NextStateNotFoundError, state: state_module
+    end
+  end
+
+  defp try_truncate(state_module, context, record, input) do
+    with {limit, ending, more} <- state_module.__truncate__(),
+         content = to_string(state_module.render(context)),
+         true <- limit <= byte_size(content),
+         true <- Decision.decide(more, input) do
+      items = Ussd.Wordwrap.chunks(content, limit - (byte_size(ending) + 1))
+      limit_key = truncate_key(state_module)
+      current = Record.get(record, limit_key, 1)
+
+      if length(items) > current do
+        track(record, limit_key, current + 1)
+        {:matched, state_module}
+      else
+        :no_match
+      end
+    else
+      _ -> :no_match
+    end
+  end
+
+  defp try_paginate(state_module, context, record, input) do
+    case state_module.__paginate__() do
+      nil ->
+        :no_match
+
+      {next_decision, previous_decision, callback} ->
+        [next: next_decision, previous: previous_decision]
+        |> Enum.reject(fn {_direction, decision} -> is_nil(decision) end)
+        |> Enum.reduce_while(:no_match, fn {direction, decision}, :no_match ->
+          paginated? = Decision.decide(decision, input)
+          uses_pagination? = function_exported?(state_module, :has_next_page?, 1)
+
+          cond do
+            not paginated? ->
+              {:cont, :no_match}
+
+            not uses_pagination? ->
+              run_callback(callback, context)
+              {:halt, {:matched, state_module}}
+
+            apply_pagination(state_module, context, record, direction) ->
+              run_callback(callback, context)
+              {:halt, {:matched, state_module}}
+
+            true ->
+              {:cont, :no_match}
+          end
+        end)
+    end
+  end
+
+  defp apply_pagination(state_module, context, record, direction) do
+    moved? =
+      case direction do
+        :next -> state_module.has_next_page?(context)
+        :previous -> state_module.has_previous_page?(context)
+      end
+
+    if moved? do
+      page_key = state_module.__page_key__()
+      current_page = Record.get(record, page_key, 1)
+      delta = if direction == :next, do: 1, else: -1
+      track(record, page_key, current_page + delta)
+      reset_truncate_counter(state_module, record)
+    end
+
+    moved?
+  end
+
+  defp reset_truncate_counter(state_module, record) do
+    if state_module.__truncate__() do
+      key = truncate_key(state_module)
+      if Record.get(record, key, 1) > 1, do: track(record, key, 1)
+    end
+  end
+
+  defp try_back(state_module, context, record, input) do
+    case state_module.__back__() do
+      nil ->
+        :no_match
+
+      {decision, callback} ->
+        if Decision.decide(decision, input) do
+          case pop_back_state(record) do
+            nil ->
+              :no_match
+
+            previous ->
+              run_callback(callback, context)
+              {:matched, previous}
+          end
+        else
+          :no_match
+        end
+    end
+  end
+
+  defp try_transition(state_module, context, record, input) do
+    state_module.__transitions__()
+    |> Enum.reduce_while(:no_match, fn {decision, to, callback}, :no_match ->
+      if Decision.decide(decision, input) do
+        run_callback(callback, context)
+        if to != state_module, do: push_back_state(record, state_module)
+        {:halt, {:matched, to}}
+      else
+        {:cont, :no_match}
+      end
+    end)
+  end
+
+  defp push_back_state(record, state_module) do
+    stack = Record.get(record, @stack, [])
+    track(record, @stack, stack ++ [state_module])
+  end
+
+  defp pop_back_state(record) do
+    case Record.get(record, @stack, []) do
+      [] ->
+        nil
+
+      stack ->
+        {previous, rest} = List.pop_at(stack, -1)
+        track(record, @stack, rest)
+        previous
+    end
+  end
+
+  defp run_callback(nil, _context), do: :ok
+  defp run_callback(callback, context) when is_function(callback, 1), do: callback.(context)
+  defp run_callback(callback, _context) when is_function(callback, 0), do: callback.()
+
+  defp actionable(module, context) do
+    cond do
+      implements?(module, Ussd.Action) -> actionable(module.execute(context), context)
+      implements?(module, Ussd.State) -> module
+      true -> raise InvalidStateError, module: module
+    end
+  end
+
+  defp limit(state_module, menu, record) do
+    content = to_string(menu)
+
+    case state_module.__truncate__() do
+      nil ->
+        {content, false}
+
+      {limit, _ending, _more} when limit > byte_size(content) ->
+        {content, false}
+
+      {limit, ending, _more} ->
+        items = Ussd.Wordwrap.chunks(content, limit - (byte_size(ending) + 1))
+        current = Record.get(record, truncate_key(state_module), 1)
+        chunk = Enum.at(items, current - 1, "")
+
+        if length(items) > current do
+          {"#{chunk}\n#{ending}", true}
+        else
+          {chunk, false}
+        end
+    end
+  end
+
+  defp terminating?(state_module, more?, context) do
+    cond do
+      more? -> false
+      function_exported?(state_module, :has_next_page?, 1) and state_module.has_next_page?(context) -> false
+      true -> state_module.__terminate__?()
+    end
+  end
+
+  defp bail(ussd, exception) do
+    message = ussd.exception_handler.(exception)
+    record = Record.new(Context.uid(ussd.context), Context.gid(ussd.context), ussd.store)
+    {message, true, record}
+  end
+
+  defp handle_continuing_spur(record, terminating?, ttl) do
+    cond do
+      terminating? ->
+        Record.forget(record, @spur, public: true)
+
+      spur = Record.get(record, @spur, nil, public: true) ->
+        Record.set(record, @spur, spur, ttl: ttl, public: true)
+
+      true ->
+        :ok
+    end
+  end
+
+  defp apply_locale(record) do
+    with backend when not is_nil(backend) <- Application.get_env(:ussd, :gettext_backend),
+         locale when not is_nil(locale) <- Record.locale(record) do
+      Gettext.put_locale(backend, locale)
+    else
+      _ -> :ok
+    end
+  end
+
+  defp track(record, key, value), do: Record.set(record, key, value, ttl: session_ttl())
+
+  defp track_many(record, values), do: Record.set_many(record, values, ttl: session_ttl())
+
+  # How long the engine's own bookkeeping (live state, back-stack, pagination and
+  # truncation counters) survives with no further requests, so an abandoned mid-flow
+  # session doesn't sit in Ussd.Cache forever. Override with
+  # config :ussd, :session_ttl, seconds. Unrelated to continuing_ttl, which controls
+  # how long a *finished* session stays resumable for a redial.
+  defp session_ttl, do: Application.get_env(:ussd, :session_ttl, 300)
+
+  defp truncate_key(state_module), do: "trunc:#{inspect(state_module)}"
+
+  defp valid_continue_state?(module) do
+    is_atom(module) and not is_nil(module) and implements?(module, Ussd.State) and
+      implements?(module, Ussd.ContinueState) and function_exported?(module, :__continue__?, 0) and
+      module.__continue__?()
+  end
+
+  defp implements?(module, behaviour) when is_atom(module) and not is_nil(module) do
+    Code.ensure_loaded?(module) and
+      behaviour in (module.module_info(:attributes) |> Keyword.get_values(:behaviour) |> List.flatten())
+  end
+
+  defp implements?(_module, _behaviour), do: false
 end

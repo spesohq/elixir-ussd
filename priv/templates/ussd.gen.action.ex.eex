@@ -1,0 +1,8 @@
+defmodule <%= @module %> do
+  @behaviour Ussd.Action
+
+  @impl Ussd.Action
+  def execute(_context) do
+    raise "TODO: resolve and return the next Ussd.State or Ussd.Action module"
+  end
+end

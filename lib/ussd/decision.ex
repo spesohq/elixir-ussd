@@ -1,39 +1,24 @@
-defmodule Ussd.Decision do
-  @moduledoc false
+defprotocol Ussd.Decision do
+  @moduledoc """
+  Something that can look at the caller's raw input and say yes or no.
 
-  alias Ussd.{Record, Utils}
+  Implemented by every struct in `Ussd.Decisions.*`, and by anything you build
+  yourself - a decision is just a struct plus a `decide/2` clause, so a custom one is
+  as small as:
 
-  def equal(params, input, state) do
-    if params["input"] === input do
-      update_state(params, state)
-    end
+      defmodule MyApp.Decisions.EvenLength do
+        defstruct []
 
-    params
-  end
+        defimpl Ussd.Decision do
+          def decide(_decision, actual), do: rem(String.length(actual), 2) == 0
+        end
+      end
 
-  def between(params, min, max, state) do
-    if params["input"] >= min && params["input"] <= max do
-      update_state(params, state)
-    end
+  Used from `transition/2`, `back/2`, `paginate/2` and `truncate/2` inside
+  `use Ussd.State`.
+  """
 
-    params
-  end
-
-  def in_array(params, list, state) do
-    if Enum.member?(list, params["input"]) do
-      update_state(params, state)
-    end
-
-    params
-  end
-
-  def any(params, state) do
-    update_state(params, state)
-  end
-
-  defp update_state(params, state) do
-    Utils.module_exits?(state)
-
-    Record.add(params["session_id"], :state, to_string(state))
-  end
+  @doc "Whether `actual` (the caller's raw input) satisfies this decision."
+  @spec decide(t(), String.t()) :: boolean()
+  def decide(decision, actual)
 end

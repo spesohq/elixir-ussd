@@ -1,0 +1,8 @@
+defmodule <%= @module %> do
+  @behaviour Ussd.ExceptionHandler
+
+  @impl Ussd.ExceptionHandler
+  def handle(_exception) do
+    "Sorry, something went wrong. Please try again."
+  end
+end

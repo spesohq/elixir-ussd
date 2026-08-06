@@ -1,0 +1,14 @@
+defmodule <%= @module %> do
+  defstruct []
+
+  @type t :: %__MODULE__{}
+
+  @spec new() :: t()
+  def new, do: %__MODULE__{}
+
+  defimpl Ussd.Decision do
+    def decide(_decision, _actual) do
+      raise "TODO: return true when the input should match"
+    end
+  end
+end

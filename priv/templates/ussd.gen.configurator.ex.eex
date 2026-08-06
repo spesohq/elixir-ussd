@@ -1,0 +1,8 @@
+defmodule <%= @module %> do
+  @behaviour Ussd.Configurator
+
+  @impl Ussd.Configurator
+  def configure(ussd) do
+    ussd
+  end
+end
