@@ -1,6 +1,6 @@
 # Ussd
 
-![Hex.pm](https://img.shields.io/hexpm/v/ussd) ![Hex.pm](https://img.shields.io/hexpm/dt/ussd)
+[![Hex.pm version](https://img.shields.io/hexpm/v/ussd)](https://hex.pm/packages/ussd) [![Hex.pm downloads](https://img.shields.io/hexpm/dt/ussd)](https://hex.pm/packages/ussd)
 
 Build USSD (Unstructured Supplementary Service Data) applications in Elixir without
 breaking a sweat.
