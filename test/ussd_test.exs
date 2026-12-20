@@ -162,6 +162,23 @@ defmodule EngineTest.Raises do
   def render(_context), do: raise("secret database details")
 end
 
+defmodule EngineTest.Gettext do
+  use Gettext.Backend, otp_app: :ussd
+end
+
+defmodule EngineTest.ShowsLocale do
+  use Ussd.State
+
+  transition Ussd.Decisions.Fallback.new(), to: __MODULE__, callback: &EngineTest.ShowsLocale.use_french/1
+
+  def use_french(context) do
+    Ussd.Record.new(Ussd.Context.uid(context), Ussd.Context.gid(context)) |> Ussd.Record.set_locale("fr")
+  end
+
+  @impl Ussd.State
+  def render(_context), do: Ussd.Menu.build() |> Ussd.Menu.text(Gettext.get_locale(EngineTest.Gettext))
+end
+
 defmodule EngineTest.Configurator do
   @behaviour Ussd.Configurator
 
@@ -420,6 +437,44 @@ defmodule UssdTest do
       assert {"Resume?", _} = dispatch(Context.new(new_uid, gid, ""), EngineTest.Welcome, continuing)
       assert {"Welcome\n1. Airtime", _} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.Welcome, continuing)
       assert {"Enter amount", _} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.Welcome, continuing)
+    end
+  end
+
+  test ":confirm mode does not swallow an answer when resuming expired while the question was on screen" do
+    gid = "gid-#{unique()}"
+    new_uid = "uid-#{unique()}-new"
+    continuing = {:confirm, 1, EngineTest.ConfirmResume}
+
+    dispatch(Context.new("uid-#{unique()}-old", gid, ""), EngineTest.Welcome, continuing)
+    assert {"Resume?", _} = dispatch(Context.new(new_uid, gid, ""), EngineTest.Welcome, continuing)
+    # Every response renews the caller's resumable marker, so expire it directly.
+    Ussd.Record.forget(Ussd.Record.new(new_uid, gid), "__spur__", public: true)
+
+    assert {"Welcome\n1. Airtime", _} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.Welcome, continuing)
+    assert {"Enter amount", _} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.Welcome, continuing)
+  end
+
+  describe "with a gettext backend" do
+    setup do
+      Application.put_env(:ussd, :gettext_backend, EngineTest.Gettext)
+      on_exit(fn -> Application.delete_env(:ussd, :gettext_backend) end)
+    end
+
+    test "one caller's language does not carry over to the next request in the same process" do
+      uid = "uid-#{unique()}"
+      gid = "gid-#{unique()}"
+      dispatch(Context.new(uid, gid, ""), EngineTest.ShowsLocale)
+
+      assert {"fr", _} = dispatch(Context.new(uid, gid, "2"), EngineTest.ShowsLocale)
+      assert {"en", _} = dispatch(Context.new("uid-#{unique()}", "gid-#{unique()}", ""), EngineTest.ShowsLocale)
+      assert {"fr", _} = dispatch(Context.new(uid, gid, "2"), EngineTest.ShowsLocale)
+    end
+
+    test "a locale the app set before the request is used, and kept afterwards" do
+      Gettext.put_locale(EngineTest.Gettext, "tw")
+
+      assert {"tw", _} = dispatch(Context.new("uid-#{unique()}", "gid-#{unique()}", ""), EngineTest.ShowsLocale)
+      assert Gettext.get_locale(EngineTest.Gettext) == "tw"
     end
   end
 

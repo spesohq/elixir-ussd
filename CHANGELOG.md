@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+### Fixed
+
+- A caller's language no longer carries over to the next request handled by the same process.
+  Before, a caller who never chose a language could see the one the previous caller had chosen.
+- `:confirm` no longer ignores an answer after the previous session expired while the caller
+  was being asked whether to resume it.
+
 ## 0.3.0
 
 ### Changed

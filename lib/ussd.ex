@@ -161,6 +161,10 @@ defmodule Ussd do
   @doc "Resolves one screen and returns whatever `use_response/2`'s formatter produces."
   @spec run(t()) :: term()
   def run(%__MODULE__{} = ussd) do
+    keep_process_locale(fn -> respond(ussd) end)
+  end
+
+  defp respond(ussd) do
     {message, terminating?, record} =
       try do
         operate(ussd)
@@ -234,10 +238,11 @@ defmodule Ussd do
   end
 
   # Returns whether this very request is the one that picks the previous session back up.
+  # A session that already has its own screen is being answered, not resumed.
   defp heal_pending_session(%__MODULE__{continuing_mode: :continue} = _ussd, record) do
     spur = Record.get(record, @spur, nil, public: true)
 
-    if spur && not Record.has?(record, @curb) && spur != record.uid do
+    if spur && not Record.has?(record, @curb) && not Record.has?(record, @init) do
       track_many(record, %{@heal => spur, @curb => true})
       true
     else
@@ -248,7 +253,7 @@ defmodule Ussd do
   defp heal_pending_session(%__MODULE__{continuing_mode: :confirm} = ussd, record) do
     spur = Record.get(record, @spur, nil, public: true)
 
-    if Record.has?(record, @halt) and spur do
+    if spur && Record.has?(record, @halt) && not Record.has?(record, @init) do
       continuing_state = ussd.continuing_state
 
       unless valid_continue_state?(continuing_state) do
@@ -471,6 +476,23 @@ defmodule Ussd do
 
       true ->
         :ok
+    end
+  end
+
+  # One process can serve many callers, so a caller's locale must not outlive their request.
+  defp keep_process_locale(fun) do
+    case Application.get_env(:ussd, :gettext_backend) do
+      nil ->
+        fun.()
+
+      backend ->
+        locale = Gettext.get_locale(backend)
+
+        try do
+          fun.()
+        after
+          Gettext.put_locale(backend, locale)
+        end
     end
   end
 
