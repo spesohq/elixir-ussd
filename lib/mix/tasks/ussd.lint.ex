@@ -151,12 +151,22 @@ defmodule Mix.Tasks.Ussd.Lint do
   defp discover_states do
     namespace = Ussd.Generators.namespace()
 
-    for {module, _loaded} <- :code.all_loaded(),
-        module_name = inspect(module),
-        String.starts_with?(module_name, namespace <> "."),
+    for module <- compiled_modules(),
+        String.starts_with?(inspect(module), namespace <> "."),
+        Code.ensure_loaded?(module),
         FlowIntrospection.state_module?(module) do
       module
     end
+  end
+
+  # Modules load lazily, so the code server alone does not know about every state yet.
+  defp compiled_modules do
+    app = Mix.Project.config()[:app]
+    if app, do: Application.load(app)
+
+    loaded = Enum.map(:code.all_loaded(), fn {module, _path} -> module end)
+
+    Enum.uniq((app && Application.spec(app, :modules) || []) ++ loaded)
   end
 
   defp report(errors, warnings, visited_count) do

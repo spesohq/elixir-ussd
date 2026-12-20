@@ -1,12 +1,12 @@
 defmodule Ussd.MixProject do
   use Mix.Project
 
-  @source_url "https://github.com/spesohq/ussd"
+  @source_url "https://github.com/spesohq/elixir-ussd"
 
   def project do
     [
       app: :ussd,
-      version: "0.2.0",
+      version: "0.3.0",
       elixir: "~> 1.13",
       start_permanent: Mix.env() == :prod,
       package: package(),

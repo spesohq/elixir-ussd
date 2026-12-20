@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0
+
+### Changed
+
+- Resuming a session (`:continue` and `:confirm`) now shows its last screen again and waits
+  for an answer. Before, the input that came with the resuming request was also used as the
+  answer to that screen: a caller pressing "1" for "yes, resume" on an "Enter amount" screen
+  had entered an amount of 1. If you relied on a redial's input reaching the resumed state,
+  handle it on the next request instead.
+- Without an exception handler, the caller now sees "Something went wrong. Please try again."
+  and the exception is logged. Before, they saw the raw exception message.
+
+### Fixed
+
+- `:confirm` no longer asks to resume forever when the previous session has expired.
+- `session_ttl` now counts from the caller's last answer. Before, a session started over once
+  `session_ttl` had passed since the first dial, even while the caller was still answering.
+- A session stays resumable for the whole `continuing_ttl`, even when it is longer than
+  `session_ttl`.
+- `mix ussd.lint` without arguments now finds your `initial: true` states. Before, it only saw
+  modules that happened to be loaded already.
+- The guide's `callback:` and pagination examples now work as written.
+- The package's GitHub and source links now point to the right repository.
+
 ## 0.2.0
 
 A ground-up rewrite. 0.1.2's public API (`Ussd.Machine`, the old `Ussd.Decision`/`Ussd.Menu`

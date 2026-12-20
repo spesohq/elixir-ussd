@@ -18,6 +18,8 @@ defmodule Ussd do
   and formats it via whatever was passed to `use_response/2`.
   """
 
+  require Logger
+
   alias Ussd.{Context, ContinuingMode, Decision, Record}
 
   alias Ussd.Exceptions.{
@@ -67,7 +69,7 @@ defmodule Ussd do
     %__MODULE__{
       context: context,
       response: fn _context, message, terminating? -> %{message: message, terminating: terminating?} end,
-      exception_handler: &Exception.message/1
+      exception_handler: &default_exception_message/1
     }
   end
 
@@ -92,6 +94,9 @@ defmodule Ussd do
       `ttl` after each response.
     * `:confirm` - a redial is routed to `continuing_state` (a module using
       `Ussd.State, continue: true`), which asks the caller whether to resume.
+
+  The request that resumes a session shows its last screen again. The input that came
+  with it (the redial, or the caller's "yes") is never used as that screen's answer.
   """
   @spec use_continuing_state(t(), ContinuingMode.t(), pos_integer() | nil, module() | nil) :: t()
   def use_continuing_state(%__MODULE__{} = ussd, mode, ttl \\ nil, continuing_state \\ nil) do
@@ -128,7 +133,12 @@ defmodule Ussd do
     end
   end
 
-  @doc "Sets how an unhandled exception becomes a caller-visible message: a `Ussd.ExceptionHandler` module, or a 1-arity `(exception -> message)` function."
+  @doc """
+  Sets how an unhandled exception becomes a caller-visible message: a
+  `Ussd.ExceptionHandler` module, or a 1-arity `(exception -> message)` function.
+
+  Without one, the exception is logged and the caller sees a generic message.
+  """
   @spec use_exception_handler(t(), module() | (Exception.t() -> String.t())) :: t()
   def use_exception_handler(%__MODULE__{} = ussd, handler) when is_function(handler, 1) do
     %{ussd | exception_handler: handler}
@@ -170,14 +180,19 @@ defmodule Ussd do
   end
 
   defp operate(%__MODULE__{context: context} = ussd) do
-    record = Record.new(Context.uid(context), Context.gid(context), ussd.store)
+    own_record = Record.new(Context.uid(context), Context.gid(context), ussd.store)
+    ttl = lifetime(ussd)
 
-    heal_pending_session(ussd, record)
+    resuming? = heal_pending_session(ussd, own_record)
 
-    record =
-      case Record.get(record, @heal) do
-        nil -> record
-        healed_uid -> Record.new(healed_uid, Context.gid(context), ussd.store)
+    {record, healed?} =
+      case Record.get(own_record, @heal) do
+        nil ->
+          {own_record, false}
+
+        healed_uid ->
+          Record.set_many(own_record, %{@heal => healed_uid, @curb => true}, ttl: ttl)
+          {Record.new(healed_uid, Context.gid(context), ussd.store), true}
       end
 
     apply_locale(record)
@@ -186,9 +201,11 @@ defmodule Ussd do
       cond do
         Record.has?(record, @init) ->
           live = Record.get(record, @live) || raise ActiveStateNotFoundError
-          live |> next_state(context, record) |> actionable(context) |> tap(&track(record, @live, &1))
+          next = if resuming?, do: live, else: live |> next_state(context, record) |> actionable(context)
+          keep_alive(record, next, ttl)
+          next
 
-        ussd.continuing_mode == :confirm and not Record.has?(record, @curb) and
+        ussd.continuing_mode == :confirm and not healed? and not Record.has?(record, @curb) and
             Record.has?(record, @spur, public: true) ->
           track(record, @halt, true)
           ussd.continuing_state
@@ -196,10 +213,10 @@ defmodule Ussd do
         true ->
           initial_state = ussd.initial_state || raise NoInitialStateProvidedError
           next = actionable(initial_state, context)
-          track_many(record, %{@live => next, @init => true})
+          keep_alive(record, next, ttl)
 
           if ussd.continuing_mode != :start do
-            Record.set(record, @spur, Context.uid(context), ttl: ussd.continuing_ttl, public: true)
+            Record.set(record, @spur, record.uid, ttl: ussd.continuing_ttl, public: true)
           end
 
           next
@@ -216,11 +233,15 @@ defmodule Ussd do
     {String.trim(content), terminating?(resolved_state, more?, context), record}
   end
 
+  # Returns whether this very request is the one that picks the previous session back up.
   defp heal_pending_session(%__MODULE__{continuing_mode: :continue} = _ussd, record) do
     spur = Record.get(record, @spur, nil, public: true)
 
-    if not Record.has?(record, @curb) and spur do
+    if spur && not Record.has?(record, @curb) && spur != record.uid do
       track_many(record, %{@heal => spur, @curb => true})
+      true
+    else
+      false
     end
   end
 
@@ -237,13 +258,16 @@ defmodule Ussd do
       Record.forget(record, @halt)
       track(record, @curb, true)
 
-      if Decision.decide(continuing_state.confirm(), Context.input(ussd.context)) do
-        track(record, @heal, spur)
-      end
+      confirmed? = Decision.decide(continuing_state.confirm(), Context.input(ussd.context))
+      if confirmed?, do: track(record, @heal, spur)
+
+      confirmed?
+    else
+      false
     end
   end
 
-  defp heal_pending_session(_ussd, _record), do: :ok
+  defp heal_pending_session(_ussd, _record), do: false
 
   defp next_state(state_module, context, record) do
     input = Context.input(context)
@@ -459,6 +483,24 @@ defmodule Ussd do
     end
   end
 
+  defp default_exception_message(exception) do
+    Logger.error("USSD session ended by an unhandled exception: #{Exception.message(exception)}")
+
+    "Something went wrong. Please try again."
+  end
+
+  # Every answered request restarts the clock on the whole session, not only on the value that changed.
+  defp keep_alive(record, live, ttl) do
+    values = %{@live => live, @init => true, @stack => Record.get(record, @stack, [])}
+
+    Record.set_many(record, values, ttl: ttl)
+  end
+
+  # A session has to outlive session_ttl when a redial may still resume it.
+  defp lifetime(%__MODULE__{continuing_mode: :start}), do: session_ttl()
+  defp lifetime(%__MODULE__{continuing_ttl: nil}), do: session_ttl()
+  defp lifetime(%__MODULE__{continuing_ttl: continuing_ttl}), do: max(session_ttl(), continuing_ttl)
+
   defp track(record, key, value), do: Record.set(record, key, value, ttl: session_ttl())
 
   defp track_many(record, values), do: Record.set_many(record, values, ttl: session_ttl())
@@ -466,8 +508,7 @@ defmodule Ussd do
   # How long the engine's own bookkeeping (live state, back-stack, pagination and
   # truncation counters) survives with no further requests, so an abandoned mid-flow
   # session doesn't sit in Ussd.Cache forever. Override with
-  # config :ussd, :session_ttl, seconds. Unrelated to continuing_ttl, which controls
-  # how long a *finished* session stays resumable for a redial.
+  # config :ussd, :session_ttl, seconds.
   defp session_ttl, do: Application.get_env(:ussd, :session_ttl, 300)
 
   defp truncate_key(state_module), do: "trunc:#{inspect(state_module)}"

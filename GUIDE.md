@@ -226,12 +226,11 @@ end
 
 `transition/2` is repeatable - the *first* one whose decision matches wins, so put your
 catch-all `Fallback` last. Each also accepts `callback:` (a 0- or 1-arity function run when
-it matches, before moving on):
+it matches, before moving on). Pass it as a remote capture, `&Module.function/arity` - an
+inline `fn` can't be stored in a module attribute and doesn't compile here:
 
 ```elixir
-transition Equal.new("2"), to: MyApp.Ussd.States.DataBundle, callback: fn context ->
-  Analytics.track(Ussd.Context.uid(context), "selected_data_bundle")
-end
+transition Equal.new("2"), to: MyApp.Ussd.States.DataBundle, callback: &MyApp.Analytics.selected_data/1
 ```
 
 `initial: true` is advisory metadata - `mix ussd.lint` uses it to auto-discover flow entry
@@ -262,9 +261,11 @@ defmodule MyApp.Ussd.States.Products do
 
   @impl Ussd.State
   def render(context) do
-    Ussd.Menu.build()
-    |> Ussd.Menu.listing(get_items(context), page: current_page(context), per_page: 5)
-    |> Ussd.Menu.line(if has_next_page?(context), do: "#. More")
+    menu =
+      Ussd.Menu.build()
+      |> Ussd.Menu.listing(get_items(context), page: current_page(context), per_page: 5)
+
+    if has_next_page?(context), do: Ussd.Menu.text(menu, "#. More"), else: menu
   end
 end
 ```
@@ -378,6 +379,10 @@ Ussd.build(context)
   A reply matching `confirm/0`'s decision resumes the previous session; anything else starts
   a brand-new one at `initial_state`.
 
+Resuming shows the last screen again and waits for a new answer. The input that came with
+the resuming request - the redial itself, or the caller's "yes" - is never used as that
+screen's answer. If the previous session has already expired, the caller starts afresh.
+
 Both modes rely on `Ussd.Record`'s `public: true` scoping (see [Record](#record)) to hand
 the live session from the expired `uid` to the redial's new one under the shared `gid`.
 
@@ -456,9 +461,12 @@ end
 
 Ussd.build(context)
 |> Ussd.use_exception_handler(MyApp.UssdErrors)
-# or inline: |> Ussd.use_exception_handler(fn exception -> Exception.message(exception) end)
+# or inline: |> Ussd.use_exception_handler(fn _exception -> "Please try again later." end)
 |> Ussd.run()
 ```
+
+Without a handler, the exception is logged and the caller sees "Something went wrong. Please
+try again." With your own handler, logging is up to you.
 
 The session always ends (`terminating?: true`) after an exception - there's no live state
 left to safely resume from.

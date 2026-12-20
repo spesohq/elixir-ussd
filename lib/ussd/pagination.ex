@@ -17,9 +17,11 @@ defmodule Ussd.Pagination do
 
         @impl Ussd.State
         def render(context) do
-          Ussd.Menu.build()
-          |> Ussd.Menu.listing(get_items(context), page: current_page(context))
-          |> Ussd.Menu.line(if has_next_page?(context), do: "#. More")
+          menu =
+            Ussd.Menu.build()
+            |> Ussd.Menu.listing(get_items(context), page: current_page(context), per_page: 5)
+
+          if has_next_page?(context), do: Ussd.Menu.text(menu, "#. More"), else: menu
         end
       end
 

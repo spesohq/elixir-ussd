@@ -124,6 +124,44 @@ defmodule EngineTest.ConfirmResume do
   def render(_context), do: Ussd.Menu.build() |> Ussd.Menu.text("Resume?")
 end
 
+defmodule EngineTest.Amount do
+  use Ussd.State, initial: true
+
+  alias Ussd.Decisions.{Between, Equal, Fallback}
+
+  back Equal.new("0")
+  transition Between.new(1, 100), to: EngineTest.Bought
+  transition Fallback.new(), to: __MODULE__
+
+  @impl Ussd.State
+  def render(_context), do: Ussd.Menu.build() |> Ussd.Menu.text("How much?")
+end
+
+defmodule EngineTest.Slow do
+  use Ussd.State
+
+  transition Ussd.Decisions.Fallback.new(), to: EngineTest.Amount
+
+  @impl Ussd.State
+  def render(_context), do: Ussd.Menu.build() |> Ussd.Menu.text("Slow")
+end
+
+defmodule EngineTest.Bought do
+  use Ussd.State
+  terminate()
+
+  @impl Ussd.State
+  def render(context), do: Ussd.Menu.build() |> Ussd.Menu.text("Bought #{Ussd.Context.input(context)}")
+end
+
+defmodule EngineTest.Raises do
+  use Ussd.State
+  terminate()
+
+  @impl Ussd.State
+  def render(_context), do: raise("secret database details")
+end
+
 defmodule EngineTest.Configurator do
   @behaviour Ussd.Configurator
 
@@ -281,10 +319,25 @@ defmodule UssdTest do
 
     dispatch(Context.new(old_uid, gid, ""), EngineTest.Welcome, {:continue, 60, nil})
 
-    {message, terminating?} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.Welcome, {:continue, 60, nil})
+    {message, terminating?} = dispatch(Context.new(new_uid, gid, ""), EngineTest.Welcome, {:continue, 60, nil})
 
-    assert message == "Enter amount"
+    assert message == "Welcome\n1. Airtime"
     refute terminating?
+
+    {message, _} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.Welcome, {:continue, 60, nil})
+    assert message == "Enter amount"
+  end
+
+  test ":continue mode shows the resumed screen again instead of answering it with the redial's input" do
+    gid = "gid-#{unique()}"
+    old_uid = "uid-#{unique()}-old"
+    new_uid = "uid-#{unique()}-new"
+    continuing = {:continue, 60, nil}
+
+    dispatch(Context.new(old_uid, gid, ""), EngineTest.Amount, continuing)
+
+    assert {"How much?", false} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.Amount, continuing)
+    assert {"Bought 25", true} = dispatch(Context.new(new_uid, gid, "25"), EngineTest.Amount, continuing)
   end
 
   test ":confirm mode prompts before resuming, and resumes on a matching confirm" do
@@ -300,7 +353,86 @@ defmodule UssdTest do
     refute prompt_terminating?
 
     {resumed, _} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.Welcome, continuing)
-    assert resumed == "Enter amount"
+    assert resumed == "Welcome\n1. Airtime"
+
+    {next, _} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.Welcome, continuing)
+    assert next == "Enter amount"
+  end
+
+  test ":confirm mode does not use the caller's yes as the answer to the resumed screen" do
+    gid = "gid-#{unique()}"
+    old_uid = "uid-#{unique()}-old"
+    new_uid = "uid-#{unique()}-new"
+    continuing = {:confirm, 60, EngineTest.ConfirmResume}
+
+    dispatch(Context.new(old_uid, gid, ""), EngineTest.Amount, continuing)
+    dispatch(Context.new(new_uid, gid, ""), EngineTest.Amount, continuing)
+
+    assert {"How much?", false} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.Amount, continuing)
+    assert {"Bought 25", true} = dispatch(Context.new(new_uid, gid, "25"), EngineTest.Amount, continuing)
+  end
+
+  describe "with a one second session_ttl" do
+    setup do
+      previous = Application.get_env(:ussd, :session_ttl)
+      Application.put_env(:ussd, :session_ttl, 1)
+
+      on_exit(fn ->
+        if previous, do: Application.put_env(:ussd, :session_ttl, previous), else: Application.delete_env(:ussd, :session_ttl)
+      end)
+    end
+
+    test "every answer keeps the session alive, however long ago it started" do
+      uid = "uid-#{unique()}"
+      gid = "gid-#{unique()}"
+
+      dispatch(Context.new(uid, gid, ""), EngineTest.Slow)
+      dispatch(Context.new(uid, gid, "1"), EngineTest.Slow)
+
+      for _ <- 1..3 do
+        Process.sleep(400)
+        assert {"How much?", false} = dispatch(Context.new(uid, gid, "nope"), EngineTest.Slow)
+      end
+
+      assert {"Slow", false} = dispatch(Context.new(uid, gid, "0"), EngineTest.Slow)
+    end
+
+    test "a session can be resumed for the whole continuing ttl, even past session_ttl" do
+      gid = "gid-#{unique()}"
+      old_uid = "uid-#{unique()}"
+      continuing = {:continue, 60, nil}
+
+      dispatch(Context.new(old_uid, gid, ""), EngineTest.Welcome, continuing)
+      dispatch(Context.new(old_uid, gid, "1"), EngineTest.Welcome, continuing)
+      Process.sleep(1_100)
+
+      assert {"Enter amount", _} = dispatch(Context.new("uid-#{unique()}", gid, ""), EngineTest.Welcome, continuing)
+    end
+
+    test ":confirm mode starts afresh when the previous session is gone, instead of asking forever" do
+      gid = "gid-#{unique()}"
+      new_uid = "uid-#{unique()}-new"
+      continuing = {:confirm, nil, EngineTest.ConfirmResume}
+
+      dispatch(Context.new("uid-#{unique()}-old", gid, ""), EngineTest.Welcome, continuing)
+      Process.sleep(1_100)
+
+      assert {"Resume?", _} = dispatch(Context.new(new_uid, gid, ""), EngineTest.Welcome, continuing)
+      assert {"Welcome\n1. Airtime", _} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.Welcome, continuing)
+      assert {"Enter amount", _} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.Welcome, continuing)
+    end
+  end
+
+  test "without an exception handler the caller sees a generic message and the error is logged" do
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        {message, terminating?} = dispatch(Context.new("uid-#{unique()}", "gid-#{unique()}", ""), EngineTest.Raises)
+
+        assert message == "Something went wrong. Please try again."
+        assert terminating?
+      end)
+
+    assert log =~ "secret database details"
   end
 
   test ":confirm mode starts a brand-new session on a non-matching confirm" do
