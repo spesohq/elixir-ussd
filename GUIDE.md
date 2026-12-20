@@ -1,7 +1,8 @@
 # Guide
 
-The [README](README.md) covers installation and a quick example. This guide covers every
-feature in depth, one concept at a time.
+The [README](README.md) shows how to install the toolkit and build one screen. This guide
+explains every feature, one at a time. For step-by-step pages, see the
+[docs](https://docs.speso.co/elixir-ussd).
 
 - [Getting Started](#getting-started)
 - [Context](#context)
@@ -29,8 +30,8 @@ feature in depth, one concept at a time.
 
 ## Getting Started
 
-Every request into a flow is a `Ussd.Context` (who's calling, what they typed) run through
-a builder pipeline that ends in `Ussd.run/1`:
+Each time a customer dials or answers, your USSD provider sends a request. Turn it into a
+`Ussd.Context`, then pass it through the builder and finish with `Ussd.run/1`:
 
 ```elixir
 alias Ussd.Context
@@ -39,24 +40,25 @@ context = Context.new(session_id, phone_number, input)
 
 Ussd.build(context)
 |> Ussd.use_initial_state(MyApp.Ussd.States.Welcome)
-|> Ussd.use_response(&Ussd.Responses.AfricasTalking.respond/3)
+|> Ussd.use_response(Ussd.Responses.Speso)
 |> Ussd.run()
 ```
 
 `Context.new/3` takes three strings:
 
-- `uid` - unique to *this specific dial-in*. Usually your gateway's session id.
-- `gid` - shared across a caller's redials. Usually their phone number.
-- `input` - what they typed this request. An empty string on the very first request.
+| Argument | What it is |
+| --- | --- |
+| `uid` | The session ID. It changes each time the customer dials. |
+| `gid` | The phone number. It stays the same when the customer dials again. |
+| `input` | What the customer just typed. It is an empty string on the first request. |
 
-`Ussd.run/1` looks up (or starts) the session behind that context, resolves exactly one
-screen, and returns whatever `Ussd.use_response/2`'s formatter produces - a string, a map,
-whatever your gateway expects.
+`Ussd.run/1` finds the customer's session, or starts a new one, and works out the next
+screen. It returns whatever your response formatter makes from that screen: a string, a
+map, or anything your provider expects.
 
 ## Context
 
-`Ussd.Context` is the read-only value every `render/1`, `c:Ussd.Action.execute/1`, and
-`transition`/`back`/`paginate` callback receives.
+Every screen and action receives the context. You can read it, but not change it.
 
 ```elixir
 Ussd.Context.uid(context)     #=> "session-abc123"
@@ -64,9 +66,8 @@ Ussd.Context.gid(context)     #=> "233200000000"
 Ussd.Context.input(context)   #=> "1"
 ```
 
-Attach extra values your states need - the caller's network, a request header, anything
-your gateway sent alongside the standard fields - with `with_bag/2`, and read them back
-with `get/2`:
+To pass extra values to your screens, such as the customer's network, add them with
+`with_bag/2`. Read them back with `get/2`:
 
 ```elixir
 context =
@@ -76,14 +77,14 @@ context =
 Ussd.Context.get(context, :network) #=> "MTN"
 ```
 
-`with_bag/2` *replaces* the bag rather than merging into it, so set everything you need in
-one call before passing the context to `Ussd.build/1`.
+`with_bag/2` replaces the bag. It does not add to it. Set every value in one call, before
+you pass the context to `Ussd.build/1`.
 
 ## Record
 
-`Ussd.Record` is per-session storage - the thing that lets a flow remember what the caller
-already told it across requests. It's automatically namespaced by the context's `uid`,
-backed by a pluggable `Ussd.Cache` (see [Cache Backends](#cache-backends)):
+Each request only carries the latest answer. Use `Ussd.Record` to save answers until you
+need them. A record belongs to one session, and it is stored in a `Ussd.Cache` (see
+[Cache Backends](#cache-backends)).
 
 ```elixir
 def render(context) do
@@ -95,17 +96,29 @@ def render(context) do
 end
 ```
 
-Every read/write function accepts options:
+Every function that reads or saves takes these options:
 
-- `:ttl` - seconds until the value expires on its own (default: never)
-- `:public` - store under `gid` instead of `uid` (default: `false`), so the value is
-  visible to a *different* `uid` sharing the same `gid` - this is exactly how "continuing"
-  sessions (see [Resuming Sessions](#resuming-sessions)) hand a live session from an
-  expired `uid` to the redial's new one
+| Option | What it does |
+| --- | --- |
+| `:ttl` | The number of seconds to keep the value. Without it, the value never expires. |
+| `:public` | Saves the value under the phone number instead of the session ID. It is still there when the customer dials again. Default: `false`. |
 
-The full API: `get/4`, `set/4`, `get_many/4`, `set_many/3`, `has?/3`, `increment/4`,
-`decrement/4`, `forget/3`, `forget_many/3`, plus `locale/1`/`set_locale/2` and
-`set_encrypted/4`/`get_encrypted/4` (see [Encrypted Records](#encrypted-records)).
+`public: true` is also how [Resuming Sessions](#resuming-sessions) moves a session from
+the old session ID to the new one.
+
+| Function | What it does |
+| --- | --- |
+| `set/4` | Saves a value. |
+| `get/4` | Reads a value. |
+| `set_many/3` | Saves several values. |
+| `get_many/4` | Reads several values, in order. |
+| `has?/3` | Says whether a value exists. |
+| `increment/4` | Adds 1 and returns the new number. |
+| `decrement/4` | Takes away 1 and returns the new number. |
+| `forget/3` | Deletes a value. |
+| `forget_many/3` | Deletes several values. |
+| `locale/1`, `set_locale/2` | Reads or saves the session's language. |
+| `set_encrypted/4`, `get_encrypted/4` | Saves or reads an encrypted value. See [Encrypted Records](#encrypted-records). |
 
 ```elixir
 Ussd.Record.increment(record, "otp_attempts")        #=> 1
@@ -116,8 +129,8 @@ Ussd.Record.get_many(record, ["a", "b", "c"])        #=> [1, 2, nil]
 
 ## Menu
 
-`Ussd.Menu` is the fluent builder every `render/1` returns. Build one with `build/0` and
-grow it with the pipe operator:
+Every `render/1` returns a `Ussd.Menu`. Start one with `build/0` and add to it with the
+pipe operator:
 
 ```elixir
 @impl Ussd.State
@@ -132,62 +145,61 @@ end
 ```
 
 | Function | What it does |
-|---|---|
-| `text/2` | Appends raw text, no newline |
-| `line/2` | Appends text followed by a newline |
-| `line_break/2` | Appends `n` blank lines (default 1) |
-| `listing/3` | Appends a numbered list; see below |
-| `format/3` | Appends `:io_lib.format/2`-formatted text, e.g. `format(menu, "Balance: ~s", ["GHS 10"])` |
-| `append/2` / `prepend/2` | Splices in another menu, or the menu built by a `(menu -> menu)` function |
-| `trans/4` / `trans_line/4` | Appends a Gettext-translated string; see [Localized Menus](#localized-menus) |
+| --- | --- |
+| `text/2` | Adds text, with no new line after it. |
+| `line/2` | Adds text, then a new line. |
+| `line_break/2` | Adds blank lines. The default is 1. |
+| `listing/3` | Adds a numbered list. See below. |
+| `format/3` | Adds text formatted with `:io_lib.format/2`, for example `format(menu, "Balance: ~s", ["GHS 10"])`. |
+| `append/2`, `prepend/2` | Adds another menu, or the menu a `(menu -> menu)` function builds. |
+| `trans/4`, `trans_line/4` | Adds translated text. See [Localized Menus](#localized-menus). |
 
-`listing/3` takes options:
+`listing/3` takes these options:
 
 ```elixir
 Ussd.Menu.build()
 |> Ussd.Menu.listing(
   ["Airtime", "Data Bundle"],
-  numbering: &(&1 + 1),  # index -> label, default 1-based
-  spacer: ". ",          # between number and item, default "."
-  divider: "\n",         # between items, default "\n"
-  page: 1,               # slice the list before rendering
+  numbering: &(&1 + 1),  # turns the position into a label; starts at 1
+  spacer: ". ",          # between the number and the item; default "."
+  divider: "\n",         # between items; default "\n"
+  page: 1,               # show only one page of the list
   per_page: 5
 )
 ```
 
-A menu implements `String.Chars`, so `to_string(menu)` (or plain interpolation) always
-gives you the rendered text - useful when a `truncate/2` decision needs to measure it.
+To get the text of a menu, use `to_string(menu)` or put it in a string. This helps when a
+`truncate/2` decision needs to measure it.
 
 ## Decisions
 
-A decision is a struct plus a `Ussd.Decision.decide/2` implementation - something that
-looks at the caller's raw input string and says yes or no. They're used everywhere routing
-happens: `transition/2`, `back/2`, `paginate/2`, `truncate/2`, and `c:Ussd.ContinueState.confirm/0`.
+A decision looks at what the customer typed and says yes or no. You use decisions in
+`transition/2`, `back/2`, `paginate/2`, `truncate/2` and `c:Ussd.ContinueState.confirm/0`.
 
-| Module | Matches when input... |
-|---|---|
-| `Ussd.Decisions.Equal.new(x)` | equals `x` (numeric-aware: `"7"` matches `7`) |
-| `Ussd.Decisions.NotEqual.new(x)` | doesn't equal `x` |
-| `Ussd.Decisions.Between.new(low, high)` | is in `[low, high]` inclusive, numerically |
-| `Ussd.Decisions.NotBetween.new(low, high)` | is anything `Between` does not match |
-| `Ussd.Decisions.GreaterThan.new(x)` | is greater than `x` |
-| `Ussd.Decisions.GreaterThanOrEqualTo.new(x)` | is greater than or equal to `x` |
-| `Ussd.Decisions.LessThan.new(x)` | is less than `x` |
-| `Ussd.Decisions.LessThanOrEqualTo.new(x)` | is less than or equal to `x` |
-| `Ussd.Decisions.In.new([a, b, ...])` | equals any of the list |
-| `Ussd.Decisions.NotIn.new([a, b, ...])` | equals none of the list |
-| `Ussd.Decisions.IsNumeric.new()` | parses fully as an integer or float |
-| `Ussd.Decisions.Length.new(n)` | is exactly `n` characters |
-| `Ussd.Decisions.Regex.new(~r/.../)` | matches the given `Regex` |
-| `Ussd.Decisions.Fallback.new()` | always matches - use as a catch-all last `transition/2` |
+| Decision | Matches when the answer... |
+| --- | --- |
+| `Ussd.Decisions.Equal.new(x)` | equals `x`. `"7"` matches `7`. |
+| `Ussd.Decisions.NotEqual.new(x)` | does not equal `x`. |
+| `Ussd.Decisions.Between.new(low, high)` | is a number from `low` to `high`, including both. |
+| `Ussd.Decisions.NotBetween.new(low, high)` | is anything `Between` does not match. |
+| `Ussd.Decisions.GreaterThan.new(x)` | is more than `x`. |
+| `Ussd.Decisions.GreaterThanOrEqualTo.new(x)` | is `x` or more. |
+| `Ussd.Decisions.LessThan.new(x)` | is less than `x`. |
+| `Ussd.Decisions.LessThanOrEqualTo.new(x)` | is `x` or less. |
+| `Ussd.Decisions.In.new([a, b, ...])` | equals one of the list. |
+| `Ussd.Decisions.NotIn.new([a, b, ...])` | equals none of the list. |
+| `Ussd.Decisions.IsNumeric.new()` | is a whole number or a decimal. |
+| `Ussd.Decisions.Length.new(n)` | is exactly `n` characters long. |
+| `Ussd.Decisions.Regex.new(~r/.../)` | matches the regular expression. |
+| `Ussd.Decisions.Fallback.new()` | is anything. Put it last, to catch every other answer. |
 
-`Equal`, `Between`, and the other comparison decisions coerce both sides to numbers before
-comparing when both sides *look* numeric, and fall back to string comparison otherwise -
-`Between.new(1, 10)` correctly matches `"9"` and `"10"`, not just `"1"` through `"9"` the
-way naive string comparison would. When you give a range or size decision a number, input that
-is not a number, such as `"1#"` or an empty answer, never matches. Decimals such as `"1.5"` do.
+When both sides look like numbers, the comparison decisions compare them as numbers.
+Otherwise they compare them as text. So `Between.new(1, 10)` matches `"9"` and `"10"`.
 
-Custom decisions are just a struct and an implementation - no macro required:
+When you give a range or size decision a number, an answer that is not a number never
+matches. That includes `"1#"` and an empty answer. Decimals such as `"1.5"` do match.
+
+To write your own decision, make a struct and implement `Ussd.Decision` for it:
 
 ```elixir
 defmodule MyApp.Decisions.EvenLength do
@@ -201,10 +213,12 @@ defmodule MyApp.Decisions.EvenLength do
 end
 ```
 
+`mix ussd.gen.decision EvenLength` creates one for you.
+
 ## States & Transitions
 
-A `Ussd.State` is one screen. `use Ussd.State` gives you five macros to declare how it
-routes, and requires you to implement `render/1`:
+A screen is called a **state**. It says what to show, in `render/1`, and where each answer
+leads:
 
 ```elixir
 defmodule MyApp.Ussd.States.Welcome do
@@ -225,27 +239,38 @@ defmodule MyApp.Ussd.States.Welcome do
 end
 ```
 
-`transition/2` is repeatable - the *first* one whose decision matches wins, so put your
-catch-all `Fallback` last. Each also accepts `callback:` (a 0- or 1-arity function run when
-it matches, before moving on). Pass it as a remote capture, `&Module.function/arity` - an
-inline `fn` can't be stored in a module attribute and doesn't compile here:
+| Macro | What it does |
+| --- | --- |
+| `transition` | Moves to another screen when the answer matches. |
+| `back` | Returns to the previous screen. See [Back Navigation](#back-navigation). |
+| `paginate` | Moves between pages of a list. See [Pagination & Truncation](#pagination--truncation). |
+| `truncate` | Splits long text into parts. See [Pagination & Truncation](#pagination--truncation). |
+| `terminate` | Marks the last screen. The session ends after it is shown. |
+
+The toolkit checks each `transition` in order and uses the first one that matches. Put
+`Fallback` last.
+
+A transition can also run a `callback:`, a function that takes 0 or 1 arguments. It runs
+when the answer matches, before the next screen opens, so it is a good place to save the
+answer. Write it as `&Module.function/arity`. An inline `fn` does not compile here.
 
 ```elixir
 transition Equal.new("2"), to: MyApp.Ussd.States.DataBundle, callback: &MyApp.Analytics.selected_data/1
 ```
 
-`initial: true` is advisory metadata - `mix ussd.lint` uses it to auto-discover flow entry
-points when you don't pass one explicitly. It is *not* enforced by
-`Ussd.use_initial_state/2`; any `Ussd.State` or `Ussd.Action` works there.
+`initial: true` marks the first screen of a flow. `mix ussd.lint` uses it to find your
+flows. `Ussd.use_initial_state/2` does not check it, so any state or action works there.
 
-A state reached with input that matches nothing raises
-`Ussd.Exceptions.NextStateNotFoundError` - run `mix ussd.lint` to find these before your
-users do (see [Linting a Flow](#linting-a-flow)).
+If an answer matches nothing, the toolkit raises `Ussd.Exceptions.NextStateNotFoundError`.
+Run `mix ussd.lint` to find these screens before your customers do. See
+[Linting a Flow](#linting-a-flow).
 
 ## Pagination & Truncation
 
-**Pagination** pages a *structured* list (like `listing/3`) across screens. Mix in
-`Ussd.Pagination` and declare `paginate/1`:
+### Split a list into pages
+
+Add `use Ussd.Pagination` to the screen and say how many items fit on a page. Return the
+whole list from `get_items/1`. The toolkit keeps track of the page.
 
 ```elixir
 defmodule MyApp.Ussd.States.Products do
@@ -271,31 +296,38 @@ defmodule MyApp.Ussd.States.Products do
 end
 ```
 
-`use Ussd.Pagination` injects `current_page/1`, `last_page/1`, `first_page?/1`,
-`last_page?/1`, `has_next_page?/1`, and `has_previous_page?/1`, all backed by a counter in
-`Ussd.Record`. You must implement `get_items/1`; `per_page/1` is either given via the
-`per_page:` option or implemented yourself (e.g. if it varies per caller).
+You can use these in `render/1`: `current_page/1`, `last_page/1`, `first_page?/1`,
+`last_page?/1`, `has_next_page?/1` and `has_previous_page?/1`. Each takes the context.
 
-Pressing `next`/`previous` past the first/last page falls through to your other
-`transition/2`s rather than looping - so a `Fallback` transition after `paginate/1` acts as
-"anything else, including an exhausted next/previous, moves on".
+You must write `get_items/1`. Set the page size with the `per_page:` option, or write
+`per_page/1` yourself if it changes from customer to customer.
 
-**Truncation** caps how much of a *single long string* comes back per screen (some gateways
-have a hard character limit per response):
+On the last page, `next` no longer matches. On the first page, `previous` no longer
+matches. The answer then goes to your other transitions, so a `Fallback` after `paginate`
+catches it.
+
+### Split long text into parts
+
+Use `truncate` when the text may be too long for one screen. Some providers limit how many
+characters a screen can have. The customer types the `more` key to read the next part.
 
 ```elixir
 truncate limit: 160, ending: "\n0. More", more: Equal.new("0")
 ```
 
-The rendered content is wrapped and shown a chunk at a time; pressing the `more:` decision's
-key advances to the next chunk of the *same* state. Once exhausted, further input falls
-through to `transition`/`back` normally, same as pagination.
+| Option | What it is |
+| --- | --- |
+| `limit` | The most characters to show at once. |
+| `ending` | The text at the end of each part, which tells the customer how to read more. |
+| `more` | The answer that opens the next part. |
+
+After the last part, answers go to `transition` and `back` as usual.
 
 ## Actions & Conditional Branching
 
-Sometimes the next state can't be a static `transition/2` - it depends on an HTTP call, a
-database lookup, or anything else that has to run before you know where to go. A
-`Ussd.Action` is a one-shot decision point with no screen shown to the caller:
+Sometimes you only know the next screen after running some code, such as an HTTP call or a
+database lookup. Use a `Ussd.Action`. It shows nothing to the customer. It returns the next
+screen.
 
 ```elixir
 defmodule MyApp.Ussd.Actions.LoadAccount do
@@ -311,14 +343,14 @@ defmodule MyApp.Ussd.Actions.LoadAccount do
 end
 ```
 
-Point a `transition/2` (or `Ussd.use_initial_state/2`) at an action just like a state - the
-engine keeps calling `execute/1` while the result is itself an action, so actions can chain,
-and stops once it reaches a real `Ussd.State` to render.
+Use an action anywhere you would use a state: in a `transition` or in
+`Ussd.use_initial_state/2`. An action can return another action. The toolkit keeps going
+until it reaches a state to show.
 
 ## Back Navigation
 
-`back/2` returns to whatever state most recently transitioned *into* the current one, via an
-automatic per-session stack - no manual bookkeeping:
+`back/2` returns the customer to the screen they came from. The toolkit remembers the path
+for you.
 
 ```elixir
 defmodule MyApp.Ussd.States.Airtime do
@@ -334,62 +366,68 @@ defmodule MyApp.Ussd.States.Airtime do
 end
 ```
 
-Every `transition/2` that moves to a *different* state pushes the state being left onto the
-stack; `back/2` pops it. If the stack is empty (nothing to go back to), `back/2` simply
-doesn't match, and resolution falls through to `transition/2` as normal.
+Each time a `transition` moves to a different screen, the toolkit remembers the screen the
+customer left. `back` returns to the last one it remembered. On the first screen there is
+nothing to go back to, so `back` does not match and the answer goes to your transitions.
 
 ## Resuming Sessions
 
-By default (`:start`, the implicit default), every dial is a brand-new session. Two other
-modes let a redial pick back up after a dropped call, configured via
-`Ussd.use_continuing_state/4`:
+A call can drop before the customer finishes. By default, dialing again starts a new
+session. `Ussd.use_continuing_state/4` lets the customer pick up where they stopped
+instead.
+
+| Mode | What happens when the customer dials again |
+| --- | --- |
+| `:start` | A new session starts. This is the default. |
+| `:continue` | The old session carries on, without asking. |
+| `:confirm` | A screen asks whether to carry on. |
+
+The number after the mode is how many seconds the old session can be resumed for.
 
 ```elixir
 Ussd.build(context)
-|> Ussd.use_continuing_state(:continue, 300)   # resume silently, session valid 300s
+|> Ussd.use_continuing_state(:continue, 300)
 |> Ussd.use_initial_state(MyApp.Ussd.States.Welcome)
 |> Ussd.run()
 ```
 
-- **`:continue`** - a redial under a new session id (but the same `gid`/phone number)
-  silently resumes exactly where the previous session left off, as long as it's within the
-  given TTL.
-- **`:confirm`** - instead of resuming silently, the redial is routed to a `continuing_state`
-  - a module declared with `use Ussd.State, continue: true` and a `confirm/0` callback -
-  which asks the caller whether they want to resume:
+For `:confirm`, write a screen with `use Ussd.State, continue: true` and a `confirm/0`
+callback. `confirm/0` returns the decision that means yes:
 
-  ```elixir
-  defmodule MyApp.Ussd.States.ConfirmResume do
-    use Ussd.State, continue: true
+```elixir
+defmodule MyApp.Ussd.States.ConfirmResume do
+  use Ussd.State, continue: true
 
-    @impl Ussd.ContinueState
-    def confirm, do: Ussd.Decisions.Equal.new("1")
+  @impl Ussd.ContinueState
+  def confirm, do: Ussd.Decisions.Equal.new("1")
 
-    @impl Ussd.State
-    def render(_context) do
-      Ussd.Menu.build() |> Ussd.Menu.line("Resume your previous session?") |> Ussd.Menu.line("1. Yes")
-    end
+  @impl Ussd.State
+  def render(_context) do
+    Ussd.Menu.build() |> Ussd.Menu.line("Resume your previous session?") |> Ussd.Menu.line("1. Yes")
   end
+end
+```
 
-  Ussd.build(context)
-  |> Ussd.use_continuing_state(:confirm, 300, MyApp.Ussd.States.ConfirmResume)
-  |> Ussd.use_initial_state(MyApp.Ussd.States.Welcome)
-  |> Ussd.run()
-  ```
+```elixir
+Ussd.build(context)
+|> Ussd.use_continuing_state(:confirm, 300, MyApp.Ussd.States.ConfirmResume)
+|> Ussd.use_initial_state(MyApp.Ussd.States.Welcome)
+|> Ussd.run()
+```
 
-  A reply matching `confirm/0`'s decision resumes the previous session; anything else starts
-  a brand-new one at `initial_state`.
+If the customer answers yes, the old session carries on. Any other answer starts a new
+session at the first screen.
 
-Resuming shows the last screen again and waits for a new answer. The input that came with
-the resuming request - the redial itself, or the caller's "yes" - is never used as that
-screen's answer. If the previous session has already expired, the caller starts afresh.
+When a session resumes, the customer sees the last screen again, and the toolkit waits for
+a new answer. It never uses the redial, or the customer's "yes", as the answer to that
+screen. If the old session has already expired, the customer starts again.
 
-Both modes rely on `Ussd.Record`'s `public: true` scoping (see [Record](#record)) to hand
-the live session from the expired `uid` to the redial's new one under the shared `gid`.
+Both modes use `public: true` (see [Record](#record)) to move the session from the old
+session ID to the new one, through the phone number.
 
 ## Configurators
 
-Group repeated `Ussd.use_*/2` setup so it isn't copy-pasted across every entry point:
+If several endpoints share the same setup, put it in a configurator:
 
 ```elixir
 defmodule MyApp.UssdConfigurator do
@@ -398,11 +436,13 @@ defmodule MyApp.UssdConfigurator do
   @impl Ussd.Configurator
   def configure(ussd) do
     ussd
-    |> Ussd.use_response(&Ussd.Responses.AfricasTalking.respond/3)
-    |> Ussd.use_exception_handler(&MyApp.UssdErrors.handle/1)
+    |> Ussd.use_response(Ussd.Responses.Speso)
+    |> Ussd.use_exception_handler(MyApp.UssdErrors)
   end
 end
+```
 
+```elixir
 Ussd.build(context)
 |> Ussd.use_configurator(MyApp.UssdConfigurator)
 |> Ussd.use_initial_state(MyApp.Ussd.States.Welcome)
@@ -411,7 +451,8 @@ Ussd.build(context)
 
 ## Localized Menus
 
-`Menu.trans/4` and `trans_line/4` translate via a configured Gettext backend:
+`Menu.trans/4` and `trans_line/4` translate text with Gettext. Add Gettext and tell the
+toolkit which backend to use:
 
 ```elixir
 # mix.exs
@@ -425,32 +466,34 @@ config :ussd, :gettext_backend, MyApp.Gettext
 Ussd.Menu.build() |> Ussd.Menu.trans_line("greeting", %{name: caller_name})
 ```
 
-The engine also persists a session's chosen locale (via `Ussd.Record.set_locale/2`) and
-applies it automatically on every subsequent request in that session, so a caller who picks
-French once stays in French for the rest of the conversation.
+Save the customer's language with `Ussd.Record.set_locale/2`. The toolkit uses it on every
+later request in that session, so a customer who picks French once sees French until the
+session ends.
 
 ## Encrypted Records
 
-Store sensitive values (PINs, account numbers) encrypted at rest instead of in plain text:
+Encrypt PINs, account numbers and other private values. First set a key:
 
 ```elixir
-# config/config.exs
+# config/runtime.exs
 config :ussd, :encryption_key, System.fetch_env!("USSD_ENCRYPTION_KEY")
 ```
+
+Then use the encrypted functions for both saving and reading:
 
 ```elixir
 Ussd.Record.set_encrypted(record, "pin", "1234")
 Ussd.Record.get_encrypted(record, "pin") #=> "1234"
-Ussd.Record.get(record, "pin")           #=> the ciphertext, not "1234"
+Ussd.Record.get(record, "pin")           #=> the encrypted value, not "1234"
 ```
 
-Encryption is AES-256-GCM; the configured key is hashed down to 256 bits, so it can be any
-length/format convenient for you to manage as a secret.
+The toolkit uses AES-256-GCM. It hashes your key to 256 bits, so the key can be any length.
 
 ## Exception Handling
 
-An unhandled exception during `Ussd.run/1` doesn't crash the request - it's caught and
-turned into a message via whatever's configured with `Ussd.use_exception_handler/2`:
+If your code raises during `Ussd.run/1`, the request does not crash. The toolkit catches
+the error and shows the customer a message. Set that message with
+`Ussd.use_exception_handler/2`:
 
 ```elixir
 defmodule MyApp.UssdErrors do
@@ -459,28 +502,31 @@ defmodule MyApp.UssdErrors do
   @impl Ussd.ExceptionHandler
   def handle(_exception), do: "Sorry, something went wrong. Please try again."
 end
+```
 
+```elixir
 Ussd.build(context)
 |> Ussd.use_exception_handler(MyApp.UssdErrors)
-# or inline: |> Ussd.use_exception_handler(fn _exception -> "Please try again later." end)
 |> Ussd.run()
 ```
 
-Without a handler, the exception is logged and the caller sees "Something went wrong. Please
-try again." With your own handler, logging is up to you.
+You can also pass a function:
+`Ussd.use_exception_handler(fn _exception -> "Please try again later." end)`.
 
-The session always ends (`terminating?: true`) after an exception - there's no live state
-left to safely resume from.
+Without a handler, the toolkit logs the error and the customer sees "Something went wrong.
+Please try again." With your own handler, you decide what to log.
+
+The session always ends after an error, because there is no screen left to carry on from.
 
 ## Gateway Responses
 
-`Ussd.use_response/2` shapes the resolved `{message, terminating?}` into whatever your
-gateway's HTTP contract expects. Six formatters ship out of the box:
+Each USSD provider expects the reply in its own shape. `Ussd.use_response/2` turns the
+screen into that shape. The toolkit has six:
 
 | Module | Shape |
-|---|---|
-| `Ussd.Responses.AfricasTalking` | `"CON message"` / `"END message"` |
+| --- | --- |
 | `Ussd.Responses.Speso` | `%{"message" => ..., "action" => "prompt" \| "end"}` |
+| `Ussd.Responses.AfricasTalking` | `"CON message"` or `"END message"` |
 | `Ussd.Responses.Nalo` | `%{"USERID" => uid, "MSISDN" => gid, "USERDATA" => input, "MSG" => ..., "MSGTYPE" => bool}` |
 | `Ussd.Responses.Nsano` | `%{"USSDResp" => %{"action" => ..., "menus" => "", "title" => ...}}` |
 | `Ussd.Responses.Moolre` | `%{"message" => ..., "reply" => bool}` |
@@ -489,81 +535,99 @@ gateway's HTTP contract expects. Six formatters ship out of the box:
 ```elixir
 Ussd.build(context)
 |> Ussd.use_initial_state(MyApp.Ussd.States.Welcome)
-|> Ussd.use_response(&Ussd.Responses.AfricasTalking.respond/3)
+|> Ussd.use_response(Ussd.Responses.AfricasTalking)
 |> Ussd.run()
 ```
 
-Or write your own - a module implementing `Ussd.Response`, or just an inline 3-arity
-function `(context, message, terminating? -> term)`:
+For another provider, write a module that implements `Ussd.Response`, or pass a function
+that takes the context, the message and whether the session ends:
+`(context, message, terminating? -> term)`. This command creates a module for you:
 
-```elixir
+```bash
 mix ussd.gen.response MyGateway
 ```
 
 ## Visualizing a Flow
 
-```
+`mix ussd.graph` prints your app as a [Mermaid](https://mermaid.js.org) diagram, which
+GitHub and many other tools can display.
+
+```bash
 mix ussd.graph MyApp.Ussd.States.Welcome
 mix ussd.graph MyApp.Ussd.States.Welcome --output flow.mmd
 ```
 
-Walks every `transition/2` from the given state and renders a Mermaid `stateDiagram-v2`.
-States only reachable via `back/2` collapse into a single "Previous state" node, matching
-how the back-stack actually behaves at runtime; states resolved dynamically (via
-`Ussd.Action`) are shown but not expanded further.
+It follows every `transition` from the screen you name. Screens you only reach with `back`
+appear as one "Previous state" box. Actions appear, but the diagram does not follow them,
+because their next screen is only known when the code runs.
 
 ## Simulating a Session
 
-```
+Try your app in the terminal, like a real phone. You do not need a provider or a phone.
+
+```bash
 mix ussd.simulate MyApp.Ussd.States.Welcome
 mix ussd.simulate MyApp.Ussd.States.Welcome --phone 233200000000 --response Ussd.Responses.AfricasTalking
 ```
 
-Walks a flow interactively in the terminal like a real handset - no gateway or phone
-required. Useful flags: `--with KEY=VALUE` (repeatable, extra context bag values),
-`--configurator MODULE` (repeatable), `--continuing-mode start|continue|confirm`,
-`--continuing-state MODULE`, `--continuing-ttl SECONDS`, `--store MODULE`. Type `:restart`
-to drop the call without ending the session, `:exit` to hang up.
+| Option | What it does |
+| --- | --- |
+| `--phone NUMBER` | The phone number to dial from. Without it, the toolkit picks a random one. |
+| `--response MODULE` | Also shows what this response formatter would send to the provider. |
+| `--with KEY=VALUE` | Adds a value to the context bag. You can repeat it. |
+| `--configurator MODULE` | Uses a configurator. You can repeat it. |
+| `--continuing-mode start\|continue\|confirm` | How a redial behaves. See [Resuming Sessions](#resuming-sessions). |
+| `--continuing-state MODULE` | The screen that asks whether to carry on. |
+| `--continuing-ttl SECONDS` | How long a session can be resumed for. |
+| `--store MODULE` | The cache to use. |
+
+Type `:restart` to drop the call without ending the session. Type `:exit` to hang up.
 
 ## Linting a Flow
 
-```
+`mix ussd.lint` checks all your screens, starting from each one marked `initial: true`. To
+check one flow, name its first screen.
+
+```bash
 mix ussd.lint
 mix ussd.lint MyApp.Ussd.States.Welcome
 mix ussd.lint --strict
 ```
 
-Walks the flow from its `initial: true` states (or the ones you pass explicitly) and
-reports:
+It reports **errors**:
 
-- **Errors** - a `transition/2` target that doesn't exist or isn't a `Ussd.State`/
-  `Ussd.Action`; a state with no `transition`, `back`, or `terminate` at all (it would
-  always raise `NextStateNotFoundError` if reached).
-- **Warnings** - a state only reachable via `back/2` with no `transition`/`terminate` of its
-  own; a duplicate `transition/2` match (the second one can never trigger); a state that
-  exists but is never reached from any root.
+- A `transition` leads to a module that does not exist, or that is not a state or an
+  action.
+- A screen has no `transition`, `back` or `terminate`. Any answer on it would raise
+  `NextStateNotFoundError`.
 
-`--strict` makes warnings fail the command too, so you can wire it into CI.
+And **warnings**:
+
+- A screen you only reach with `back` has no `transition` or `terminate` of its own.
+- Two transitions match the same answer, so the second one can never run.
+- A screen exists, but no flow reaches it.
+
+With `--strict`, warnings also make the command fail. Use it in CI.
 
 ## Generators
 
-```
-mix ussd.gen.state Welcome
-mix ussd.gen.state Welcome --initial
-mix ussd.gen.state Confirm --continue
-mix ussd.gen.action LoadAccount
-mix ussd.gen.response MyGateway
-mix ussd.gen.decision EvenLength
-mix ussd.gen.configurator Default
-mix ussd.gen.exception_handler Default
-```
+| Command | What it creates |
+| --- | --- |
+| `mix ussd.gen.state Welcome` | A screen |
+| `mix ussd.gen.state Welcome --initial` | The first screen of a flow |
+| `mix ussd.gen.state Confirm --continue` | A screen that asks to resume |
+| `mix ussd.gen.action LoadAccount` | An action |
+| `mix ussd.gen.response MyGateway` | A response formatter |
+| `mix ussd.gen.decision EvenLength` | Your own decision |
+| `mix ussd.gen.configurator Default` | A configurator |
+| `mix ussd.gen.exception_handler Default` | An exception handler |
 
-Each scaffolds a starting-point module under `lib/<namespace>/<kind>/<name>.ex`, where
-`<namespace>` defaults to `<YourApp>.Ussd` (override with `config :ussd, :namespace`).
+Each command creates a file at `lib/<namespace>/<kind>/<name>.ex`. The namespace is
+`<YourApp>.Ussd` unless you set `config :ussd, :namespace`.
 
 ## Testing
 
-`Ussd.Test` is a fluent ExUnit helper for walking a flow screen by screen:
+`Ussd.Test` lets you walk through a conversation in an ExUnit test, one screen at a time:
 
 ```elixir
 import Ussd.Test
@@ -579,18 +643,30 @@ test "buying airtime" do
 end
 ```
 
-Available assertions: `assert_see/2`, `assert_terminated/1`, `assert_not_terminated/1`,
-`assert_context_has/3`, `assert_context_missing/2`, `assert_record_has/3`,
-`assert_record_missing/2` (the `/3` versions take an optional expected value or a 1-arity
-predicate function). `acting_as/2` switches which simulated caller is dialing in - each
-name gets its own session id and its own remembered screen, so you can test multi-party
-scenarios and switch back and forth without losing either side's state. `timeout/3`
-simulates a redial after a real sleep, for testing `:continue`/`:confirm` TTL expiry.
+| Function | What it checks or does |
+| --- | --- |
+| `assert_see/2` | The screen shows this text. |
+| `assert_terminated/1` | The session has ended. |
+| `assert_not_terminated/1` | The session is still going. |
+| `assert_context_has/3` | The context has this value. |
+| `assert_context_missing/2` | The context does not have this value. |
+| `assert_record_has/3` | The record has this value. |
+| `assert_record_missing/2` | The record does not have this value. |
+| `acting_as/2` | Switches to another customer. |
+| `timeout/3` | Waits, then dials again, to test resuming. |
+
+The `/3` assertions take an expected value, or a function that returns true or false.
+
+Each customer in `acting_as/2` has their own session and remembers their own screen. You
+can switch between customers without losing either one's place.
+
+`timeout/3` really waits, so you can test what happens when a `:continue` or `:confirm`
+session expires.
 
 ## Session Events
 
-Two `:telemetry` events fire during `Ussd.run/1`, for logging or analytics without
-touching core modules:
+The toolkit sends two `:telemetry` events during `Ussd.run/1`. Use them for logging or
+analytics.
 
 ```elixir
 :telemetry.attach("log-ussd-states", [:ussd, :state, :entered], fn _event, _measurements, %{state: state, context: context}, _config ->
@@ -598,24 +674,29 @@ touching core modules:
 end, nil)
 ```
 
-- `[:ussd, :state, :entered]` - metadata `%{state: module, context: Ussd.Context.t()}`,
-  fired every time a screen is about to render.
-- `[:ussd, :session, :terminated]` - metadata `%{context: Ussd.Context.t()}`, fired when a
-  response comes back with `terminating?: true`.
+| Event | When it fires | Metadata |
+| --- | --- | --- |
+| `[:ussd, :state, :entered]` | Just before a screen is shown | `%{state: module, context: Ussd.Context.t()}` |
+| `[:ussd, :session, :terminated]` | When the session ends | `%{context: Ussd.Context.t()}` |
 
 ## Cache Backends
 
-`Ussd.Record` reads/writes through a pluggable `Ussd.Cache` behaviour. The default,
-`Ussd.Cache.ETS`, is process-local (a supervised GenServer + ETS table) - fine for a single
-node, with real TTL expiry via both lazy reads and a periodic sweep. Anything running on
-more than one node needs a shared backend (Redis, `:cachex` with a distributed adapter,
-Mnesia, ...) - implement the six `Ussd.Cache` callbacks and point at it:
+`Ussd.Record` saves values through a `Ussd.Cache`. The default, `Ussd.Cache.ETS`, keeps
+them in memory on one server. Values expire on time: the cache checks when you read a
+value, and also clears old values on a schedule.
+
+If your app runs on more than one server, use a shared cache, such as Redis, `:cachex`
+with a distributed adapter, or Mnesia. Implement the six `Ussd.Cache` callbacks and point
+the toolkit at your module:
 
 ```elixir
 # config/config.exs
 config :ussd, :cache, MyApp.RedisCache
+```
 
-# or per-request:
+Or set it for one request:
+
+```elixir
 Ussd.build(context) |> Ussd.use_store(MyApp.RedisCache) |> ...
 ```
 
@@ -623,11 +704,11 @@ Ussd.build(context) |> Ussd.use_store(MyApp.RedisCache) |> ...
 
 ```elixir
 config :ussd,
-  namespace: "MyApp.Ussd",                            # mix ussd.gen.* / mix ussd.lint auto-discovery
-  cache: Ussd.Cache.ETS,                               # or your own Ussd.Cache implementation
-  cache_sweep_interval: :timer.minutes(1),             # Ussd.Cache.ETS's expired-entry sweep
-  session_ttl: 300,                                    # seconds a mid-flow session survives with no input
-  encryption_key: System.fetch_env!("USSD_ENCRYPTION_KEY"), # required for set_encrypted/get_encrypted
-  gettext_backend: MyApp.Gettext,                      # required for Menu.trans/trans_line
-  arkesel_user_id: System.get_env("ARKESEL_USER_ID")   # used by Ussd.Responses.Arkesel
+  namespace: "MyApp.Ussd",                                  # used by mix ussd.gen.* and mix ussd.lint
+  cache: Ussd.Cache.ETS,                                    # or your own Ussd.Cache module
+  cache_sweep_interval: :timer.minutes(1),                  # how often Ussd.Cache.ETS clears old values
+  session_ttl: 300,                                         # seconds a session lasts with no answer
+  encryption_key: System.fetch_env!("USSD_ENCRYPTION_KEY"), # needed for set_encrypted/get_encrypted
+  gettext_backend: MyApp.Gettext,                           # needed for Menu.trans/trans_line
+  arkesel_user_id: System.get_env("ARKESEL_USER_ID")        # used by Ussd.Responses.Arkesel
 ```

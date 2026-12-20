@@ -1,18 +1,17 @@
-# Ussd
+# Elixir USSD Toolkit
 
 [![Hex.pm version](https://img.shields.io/hexpm/v/ussd)](https://hex.pm/packages/ussd) [![Hex.pm downloads](https://img.shields.io/hexpm/dt/ussd)](https://hex.pm/packages/ussd)
 
-Build USSD (Unstructured Supplementary Service Data) applications in Elixir without
-breaking a sweat.
+Build USSD apps in Elixir. Each screen is a small module, and the toolkit remembers where
+every customer is.
 
-This README covers installation and a quick example. For every feature in depth - Record,
-Decisions, Pagination & Truncation, Resuming Sessions, Configurators, Localization,
-Encrypted Records, Gateway Responses, the `mix ussd.graph`/`ussd.simulate`/`ussd.lint`
-tasks, Testing, and more - see the **[full guide](GUIDE.md)**.
+It works with Phoenix, with Plug, or with plain Elixir. New to USSD? Read
+[how USSD works](https://docs.speso.co/ussd) first.
 
-## Installation
+## Install
 
-Add `ussd` to your list of dependencies in `mix.exs`:
+Add `ussd` to the dependencies in `mix.exs`, then run `mix deps.get`. You need Elixir 1.13
+or newer.
 
 ```elixir
 def deps do
@@ -22,152 +21,104 @@ def deps do
 end
 ```
 
-## Features
+## What a screen looks like
 
-- **Menus as modules** — define screens as `Ussd.State` modules with a fluent `Ussd.Menu`
-  builder, and route between them declaratively with `transition/2`.
-- **Built-in decisions** — match input with `Equal`, `Between`, `In`, `Regex`, `IsNumeric`
-  and more out of the box; scaffold custom ones with `mix ussd.gen.decision`.
-- **Conditional branching** — `Ussd.Action` modules decide the next state at runtime (e.g.
-  after an HTTP call), for flows that can't be expressed as static transitions.
-- **Back navigation** — `back/2` with an automatic per-session history stack, no manual
-  bookkeeping.
-- **Automatic pagination** — `use Ussd.Pagination` plus `paginate/1` page long listings
-  without manual bookkeeping.
-- **Response truncation** — `truncate/1` caps how many characters a screen returns, so
-  dynamic content can't blow past your gateway's character limit.
-- **Resumable sessions** — `use_continuing_state/4` lets a redial pick back up where a
-  timed-out session left off, silently or after confirming with the user.
-- **Configurators** — group and share repeated setup (response format, exception handling,
-  etc.) across entry points.
-- **Localized menus** — build menu content from a Gettext backend, with locale persisted
-  across a session.
-- **Session records with real expiry** — a `Ussd.Record` API (`get`/`set`/`increment`/
-  `decrement`/...) for persisting data during a session, backed by a pluggable `Ussd.Cache`
-  with actual TTL, swept periodically instead of leaking forever.
-- **Encrypted session data** — store sensitive values (PINs, account numbers) encrypted at
-  rest via `set_encrypted`/`get_encrypted`.
-- **Built-in gateway responses** — ships `Ussd.Response` formatters for Speso,
-  Africa's Talking, Nsano, Nalo, Moolre and Arkesel; scaffold your own with
-  `mix ussd.gen.response`.
-- **Exception handling** — implement `Ussd.ExceptionHandler` to turn an unhandled
-  exception into a message the caller sees, instead of a dead session.
-- **Flow visualization** — `mix ussd.graph` renders a Mermaid state diagram of a flow from
-  its `transition/2`/`back/2`/`terminate/0` declarations.
-- **Interactive simulation** — `mix ussd.simulate` lets you walk a flow in the terminal
-  like a real handset, no gateway or phone required.
-- **Flow linting** — `mix ussd.lint` catches dead ends, broken transitions, duplicate
-  matches and unreachable states before they ship.
-- **Testing utilities** — a fluent `Ussd.Test` API for asserting screens, context and
-  session state across multi-step conversations.
-- **Session events** — `:telemetry` events for state entry and session termination, for
-  logging or analytics without touching core modules.
-- **Mix generators** — scaffold states, actions, responses, decisions, configurators and
-  exception handlers with `mix ussd.gen.*`.
+A screen is called a **state**. It says what to show, and where each answer leads.
 
-## Usage
-
-### Creating states
-
-```
-mix ussd.gen.state Welcome
-```
-
-generates `lib/my_app/ussd/states/welcome.ex`:
-
-```elixir
-defmodule MyApp.Ussd.States.Welcome do
-  use Ussd.State
-
-  alias Ussd.Decisions.Fallback
-
-  transition Fallback.new(), to: __MODULE__
-  terminate()
-
-  @impl Ussd.State
-  def render(_context) do
-    Ussd.Menu.build()
-    |> Ussd.Menu.line("Welcome")
-  end
-end
-```
-
-### Building a menu and routing between states
+`Equal.new("1")` matches when the customer types `1`. `Fallback.new()` matches anything
+else, and here it shows the same menu again.
 
 ```elixir
 defmodule MyApp.Ussd.States.Welcome do
   use Ussd.State, initial: true
 
-  alias Ussd.Decisions.Equal
+  alias Ussd.Decisions.{Equal, Fallback}
 
   transition Equal.new("1"), to: MyApp.Ussd.States.Airtime
-  transition Equal.new("2"), to: MyApp.Ussd.States.DataBundle
+  transition Fallback.new(), to: __MODULE__
 
   @impl Ussd.State
   def render(_context) do
     Ussd.Menu.build()
-    |> Ussd.Menu.line("Welcome")
-    |> Ussd.Menu.line("Select an option")
-    |> Ussd.Menu.listing(["Airtime Topup", "Data Bundle", "TV Subscription", "ECG/GWCL"])
-    |> Ussd.Menu.line("")
-    |> Ussd.Menu.text("Powered by Speso")
+    |> Ussd.Menu.line("Welcome to MyApp")
+    |> Ussd.Menu.text("1. Buy airtime")
   end
 end
 ```
 
-### Running a request
+`mix ussd.gen.state Welcome` creates a new screen for you.
+
+## Answer a request
+
+Your USSD provider sends a request each time a customer dials or answers. Pass the session
+ID, the phone number and the answer to `Ussd.Context.new/3`, and the toolkit replies with
+the next screen.
 
 ```elixir
 defmodule MyAppWeb.UssdController do
   use MyAppWeb, :controller
 
-  def index(conn, params) do
-    context = Ussd.Context.new(params["session_id"], params["phone"], params["input"] || "")
-
-    result =
-      context
+  def create(conn, params) do
+    reply =
+      Ussd.Context.new(params["session_id"], params["msisdn"], params["input"])
       |> Ussd.build()
       |> Ussd.use_initial_state(MyApp.Ussd.States.Welcome)
-      |> Ussd.use_response(&Ussd.Responses.AfricasTalking.respond/3)
+      |> Ussd.use_response(Ussd.Responses.Speso)
       |> Ussd.run()
 
-    text(conn, result)
+    json(conn, reply)
   end
 end
 ```
 
-Nothing here is Phoenix-specific — `Ussd.run/1` returns whatever your `Ussd.Response`
-formatter produces, so it works the same from a Plug, a `mix run` script, or a test.
+`Ussd.Responses.Speso` formats the reply for Speso. The toolkit also has replies for
+Africa's Talking, Nsano, Nalo, Moolre and Arkesel.
 
-### Configuration
+## Try it without a phone
 
-```elixir
-# config/config.exs
-config :ussd,
-  namespace: "MyApp.Ussd",           # used by mix ussd.gen.* and mix ussd.lint's auto-discovery
-  cache: Ussd.Cache.ETS,              # or your own Ussd.Cache implementation
-  cache_sweep_interval: :timer.minutes(1),
-  session_ttl: 300,                   # seconds a mid-flow session survives with no further input
-  encryption_key: System.fetch_env!("USSD_ENCRYPTION_KEY"), # required for set_encrypted/get_encrypted
-  gettext_backend: MyApp.Gettext      # required for Ussd.Menu.trans/4
+Run the app in your terminal. Type an answer and press Enter. Type `:exit` to stop.
+
+```bash
+mix ussd.simulate MyApp.Ussd.States.Welcome
 ```
 
-### Testing
+## What else it does
 
-```elixir
-import Ussd.Test
+- **Go back** to the screen the customer came from, with `back`.
+- **Decide in code** where an answer leads, for example after an HTTP call, with
+  `Ussd.Action`.
+- **Save answers** for the rest of the session with `Ussd.Record`, and encrypt the
+  sensitive ones, like PINs.
+- **Split long lists** into pages, and cut text that is too long for the screen.
+- **Resume a session** when a customer redials after a timeout.
+- **Show menus in the customer's language**, using Gettext.
+- **Show a friendly message** when your code fails, instead of ending the session.
+- **Test whole conversations** with `Ussd.Test`.
+- **Check your app** for dead ends and broken links with `mix ussd.lint`, and draw it as a
+  diagram with `mix ussd.graph`.
 
-test "buying airtime" do
-  build(MyApp.Ussd.States.Welcome)
-  |> start()
-  |> assert_see("Welcome")
-  |> input("1")
-  |> assert_see("Enter amount")
-  |> input("5")
-  |> assert_terminated()
-end
-```
+## Documentation
+
+| Goal | Page |
+| --- | --- |
+| Build and try your first app | [Your first app](https://docs.speso.co/elixir-ussd/first-app) |
+| Put it on a real short code | [Connect to Speso](https://docs.speso.co/elixir-ussd/connect-to-speso) |
+| Choose the next screen | [Moving between screens](https://docs.speso.co/elixir-ussd/moving-between-screens) |
+| Remember what the customer typed | [Saving answers](https://docs.speso.co/elixir-ussd/saving-answers) |
+| Use another USSD provider | [Other USSD providers](https://docs.speso.co/elixir-ussd/other-providers) |
+| Test your app | [Testing and tools](https://docs.speso.co/elixir-ussd/testing-and-tools) |
+
+The [guide](GUIDE.md) covers every feature in depth, and the full module reference is on
+[HexDocs](https://hexdocs.pm/ussd).
+
+## Change log
+
+See the [changelog](CHANGELOG.md) for what has changed recently.
+
+## Security
+
+If you find a security problem, email services@speso.co instead of opening an issue.
 
 ## License
 
-MIT. Please see the [license file](LICENSE) for more information.
+MIT. See the [license file](LICENSE) for more information.
