@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3
+
+### Changed
+
+- Rewrote the README and the guide in plain language, to match the docs at
+  [docs.speso.co](https://docs.speso.co/elixir-ussd). The code is the same as 0.3.2.
+
 ## 0.3.2
 
 ### Changed
