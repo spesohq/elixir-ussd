@@ -169,7 +169,7 @@ happens: `transition/2`, `back/2`, `paginate/2`, `truncate/2`, and `c:Ussd.Conti
 | `Ussd.Decisions.Equal.new(x)` | equals `x` (numeric-aware: `"7"` matches `7`) |
 | `Ussd.Decisions.NotEqual.new(x)` | doesn't equal `x` |
 | `Ussd.Decisions.Between.new(low, high)` | is in `[low, high]` inclusive, numerically |
-| `Ussd.Decisions.NotBetween.new(low, high)` | is outside `[low, high]` |
+| `Ussd.Decisions.NotBetween.new(low, high)` | is anything `Between` does not match |
 | `Ussd.Decisions.GreaterThan.new(x)` | is greater than `x` |
 | `Ussd.Decisions.GreaterThanOrEqualTo.new(x)` | is greater than or equal to `x` |
 | `Ussd.Decisions.LessThan.new(x)` | is less than `x` |
@@ -184,7 +184,8 @@ happens: `transition/2`, `back/2`, `paginate/2`, `truncate/2`, and `c:Ussd.Conti
 `Equal`, `Between`, and the other comparison decisions coerce both sides to numbers before
 comparing when both sides *look* numeric, and fall back to string comparison otherwise -
 `Between.new(1, 10)` correctly matches `"9"` and `"10"`, not just `"1"` through `"9"` the
-way naive string comparison would.
+way naive string comparison would. When you give a range or size decision a number, input that
+is not a number, such as `"1#"` or an empty answer, never matches. Decimals such as `"1.5"` do.
 
 Custom decisions are just a struct and an implementation - no macro required:
 

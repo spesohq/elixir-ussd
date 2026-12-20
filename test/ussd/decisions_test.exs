@@ -58,6 +58,47 @@ defmodule Ussd.DecisionsTest do
     assert Decision.decide(LessThanOrEqualTo.new(10), "10")
   end
 
+  test "number decisions do not match input that is not a number" do
+    decisions = [
+      Between.new(1, 100),
+      Between.new("1", "100"),
+      GreaterThan.new(5),
+      GreaterThanOrEqualTo.new(5),
+      LessThan.new(10),
+      LessThanOrEqualTo.new(10)
+    ]
+
+    for decision <- decisions do
+      assert Decision.decide(decision, "7")
+      assert Decision.decide(decision, "7.5")
+
+      for input <- ["", "1#", "7#", "7*", "#", "abc", "7abc"] do
+        refute Decision.decide(decision, input), "#{inspect(decision)} matched #{inspect(input)}"
+      end
+    end
+  end
+
+  test "NotBetween matches everything Between does not" do
+    decision = NotBetween.new(1, 100)
+
+    refute Decision.decide(decision, "50")
+
+    for input <- ["0", "101", "50#", "abc", ""] do
+      assert Decision.decide(decision, input), "did not match #{inspect(input)}"
+    end
+  end
+
+  test "Equal and NotEqual still compare a number with text" do
+    refute Decision.decide(Equal.new(1), "1#")
+    assert Decision.decide(NotEqual.new(1), "1#")
+    assert Decision.decide(Equal.new("#"), "#")
+  end
+
+  test "text can still be compared alphabetically" do
+    assert Decision.decide(Between.new("a", "f"), "c")
+    refute Decision.decide(Between.new("a", "f"), "z")
+  end
+
   test "In/NotIn match against a list of values" do
     decision = In.new(["1", "2", 3])
 

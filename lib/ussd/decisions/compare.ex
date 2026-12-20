@@ -1,12 +1,14 @@
 defmodule Ussd.Decisions.Compare do
   @moduledoc false
 
-  @spec compare(String.t(), String.t() | number()) :: :lt | :eq | :gt
+  @spec compare(String.t(), String.t() | number()) :: :lt | :eq | :gt | :not_a_number
   def compare(actual, expected) when is_binary(actual) do
     expected_string = to_string(expected)
 
     case {parse_number(actual), parse_number(expected_string)} do
       {{:ok, a}, {:ok, b}} -> do_compare(a, b)
+      # As text, "7#" would count as between 1 and 100.
+      {:error, {:ok, _expected}} -> :not_a_number
       _ -> do_compare(actual, expected_string)
     end
   end

@@ -1,5 +1,5 @@
 defmodule Ussd.Decisions.NotBetween do
-  @moduledoc "Matches when the input is outside `[low, high]` (numeric-aware)."
+  @moduledoc "Matches everything `Ussd.Decisions.Between` does not."
 
   defstruct [:low, :high]
 
@@ -9,10 +9,10 @@ defmodule Ussd.Decisions.NotBetween do
   def new(low, high), do: %__MODULE__{low: low, high: high}
 
   defimpl Ussd.Decision do
-    alias Ussd.Decisions.Compare
+    alias Ussd.Decisions.Between
 
     def decide(%{low: low, high: high}, actual) do
-      Compare.compare(actual, low) == :lt or Compare.compare(actual, high) == :gt
+      not Ussd.Decision.decide(Between.new(low, high), actual)
     end
   end
 end

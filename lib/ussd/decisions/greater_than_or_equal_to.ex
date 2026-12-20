@@ -11,6 +11,6 @@ defmodule Ussd.Decisions.GreaterThanOrEqualTo do
   defimpl Ussd.Decision do
     alias Ussd.Decisions.Compare
 
-    def decide(%{expected: expected}, actual), do: Compare.compare(actual, expected) != :lt
+    def decide(%{expected: expected}, actual), do: Compare.compare(actual, expected) in [:eq, :gt]
   end
 end

@@ -6,7 +6,7 @@ defmodule Ussd.MixProject do
   def project do
     [
       app: :ussd,
-      version: "0.3.1",
+      version: "0.3.2",
       elixir: "~> 1.13",
       start_permanent: Mix.env() == :prod,
       package: package(),

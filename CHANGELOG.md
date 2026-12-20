@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2
+
+### Changed
+
+- The number decisions (`Between`, `GreaterThan`, `GreaterThanOrEqualTo`, `LessThan`,
+  `LessThanOrEqualTo`) no longer match input that is not a number. Before, `Between.new(1, 100)`
+  accepted `"1#"` and `LessThan.new(5)` accepted an empty answer. `NotBetween` now matches
+  everything `Between` does not. Decimals such as `"1.5"` still count as numbers, and comparing
+  text with text works as before.
+
 ## 0.3.1
 
 ### Fixed

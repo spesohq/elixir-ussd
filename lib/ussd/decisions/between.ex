@@ -2,6 +2,8 @@ defmodule Ussd.Decisions.Between do
   @moduledoc """
   Matches when `low <= input <= high` (numeric-aware, so `Between.new(1, 10)` matches
   `"9"` and `"10"` correctly instead of comparing them as strings).
+
+  With numeric bounds, input that is not a number, such as `"1#"`, never matches.
   """
 
   defstruct [:low, :high]
@@ -15,7 +17,7 @@ defmodule Ussd.Decisions.Between do
     alias Ussd.Decisions.Compare
 
     def decide(%{low: low, high: high}, actual) do
-      Compare.compare(actual, low) != :lt and Compare.compare(actual, high) != :gt
+      Compare.compare(actual, low) in [:eq, :gt] and Compare.compare(actual, high) in [:lt, :eq]
     end
   end
 end
