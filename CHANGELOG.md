@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- `usage-rules.md`, so AI coding agents know how to write USSD apps with this package. Add
+  it to your app's agent instructions with [usage_rules](https://hexdocs.pm/usage_rules).
+- A `ussd-development` skill in `usage-rules/skills`. It covers planning an app, payments,
+  SMS, PINs, languages, resuming and going live.
+
 ### Fixed
 
 - Answers saved with `Ussd.Record` are still there after a session resumes. Before, screens,

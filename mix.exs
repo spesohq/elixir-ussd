@@ -43,7 +43,7 @@ defmodule Ussd.MixProject do
   defp package() do
     [
       maintainers: ["Benjamin Manford"],
-      files: ~w(lib priv test .formatter.exs mix.exs README* GUIDE* CHANGELOG* LICENSE),
+      files: ~w(lib priv test .formatter.exs mix.exs README* GUIDE* CHANGELOG* LICENSE usage-rules.md usage-rules),
       licenses: ["MIT"],
       links: %{"GitHub" => @source_url}
     ]
