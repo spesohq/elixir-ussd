@@ -8,13 +8,14 @@ defmodule Ussd.Context do
   alias Ussd.Exceptions.{GlobalIdentifierEmptyError, UniqueIdentifierEmptyError}
 
   @enforce_keys [:uid, :gid, :input]
-  defstruct uid: nil, gid: nil, input: "", bag: %{}
+  defstruct uid: nil, gid: nil, input: "", bag: %{}, store: nil
 
   @type t :: %__MODULE__{
           uid: String.t(),
           gid: String.t(),
           input: String.t(),
-          bag: map()
+          bag: map(),
+          store: module() | nil
         }
 
   @doc """
@@ -39,7 +40,11 @@ defmodule Ussd.Context do
     %{context | bag: bag}
   end
 
-  @doc "The unique identifier for this specific dial-in (changes on every redial)."
+  @doc """
+  The session's unique identifier. It changes on every redial, except that states,
+  actions and callbacks in a resumed session see the identifier it started with, so
+  values saved before the call dropped are still found.
+  """
   @spec uid(t()) :: String.t()
   def uid(%__MODULE__{uid: uid}), do: uid
 

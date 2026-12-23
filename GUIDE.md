@@ -422,6 +422,10 @@ When a session resumes, the customer sees the last screen again, and the toolkit
 a new answer. It never uses the redial, or the customer's "yes", as the answer to that
 screen. If the old session has already expired, the customer starts again.
 
+Answers saved with `Ussd.Record` are still there after resuming. In your screens, actions
+and callbacks, `Ussd.Context.uid/1` returns the ID the session started with. Your response
+module gets the new session ID, because that is the one your provider expects.
+
 Both modes use `public: true` (see [Record](#record)) to move the session from the old
 session ID to the new one, through the phone number.
 

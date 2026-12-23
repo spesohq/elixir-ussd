@@ -199,6 +199,10 @@ defmodule Ussd do
           {Record.new(healed_uid, Context.gid(context), ussd.store), true}
       end
 
+    # States, actions and callbacks build their own records from the context, so theirs
+    # has to name the session being resumed. The gateway and telemetry keep the new uid.
+    context = %{context | uid: record.uid, store: ussd.store}
+
     apply_locale(record)
 
     resolved_state =
@@ -230,7 +234,7 @@ defmodule Ussd do
 
     menu = resolved_state.render(context)
 
-    :telemetry.execute([:ussd, :state, :entered], %{}, %{state: resolved_state, context: context})
+    :telemetry.execute([:ussd, :state, :entered], %{}, %{state: resolved_state, context: ussd.context})
 
     {content, more?} = limit(resolved_state, menu, record)
 

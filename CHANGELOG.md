@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Answers saved with `Ussd.Record` are still there after a session resumes. Before, screens,
+  actions and callbacks looked for them under the new session ID and got `nil`. In a resumed
+  session, `Ussd.Context.uid/1` now returns the ID the session started with. Response
+  modules and telemetry events still get the new ID.
+- A paginated list resumes on the page the customer left, instead of page 1.
+- Pagination works with a cache set through `Ussd.use_store/2`. Before, it never left page 1.
+- `Ussd.Test.assert_record_has/3` and `assert_record_missing/2` check the resumed session
+  after `timeout/3`.
+
 ## 0.3.3
 
 ### Changed

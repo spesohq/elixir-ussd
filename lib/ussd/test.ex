@@ -179,7 +179,12 @@ defmodule Ussd.Test do
 
   defp record(test) do
     %{uid: uid, gid: gid} = current(test)
-    Ussd.Record.new(uid, gid, test.store)
+    record = Ussd.Record.new(uid, gid, test.store)
+
+    case Ussd.Record.get(record, "__heal__") do
+      nil -> record
+      resumed_uid -> Ussd.Record.new(resumed_uid, gid, test.store)
+    end
   end
 
   defp put_actor(test, actor) do

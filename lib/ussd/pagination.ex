@@ -51,7 +51,7 @@ defmodule Ussd.Pagination do
       @doc "The page currently on record for this session (1-indexed; defaults to 1)."
       @spec current_page(Ussd.Context.t()) :: pos_integer()
       def current_page(context) do
-        record = Ussd.Record.new(Ussd.Context.uid(context), Ussd.Context.gid(context))
+        record = Ussd.Record.new(Ussd.Context.uid(context), Ussd.Context.gid(context), context.store)
         Ussd.Record.get(record, page_key(), 1)
       end
 

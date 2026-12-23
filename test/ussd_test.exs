@@ -186,6 +186,68 @@ defmodule EngineTest.Configurator do
   def configure(ussd), do: Ussd.use_response(ussd, fn _context, message, terminating? -> {:custom, message, terminating?} end)
 end
 
+defmodule EngineTest.AskName do
+  use Ussd.State, initial: true
+
+  transition Ussd.Decisions.Fallback.new(), to: EngineTest.Greet, callback: &__MODULE__.save_name/1
+
+  @impl Ussd.State
+  def render(_context), do: Ussd.Menu.build() |> Ussd.Menu.text("Your name?")
+
+  def save_name(context) do
+    Ussd.Record.new(Ussd.Context.uid(context), Ussd.Context.gid(context))
+    |> Ussd.Record.set("name", Ussd.Context.input(context), ttl: 60)
+  end
+end
+
+defmodule EngineTest.LoadGreeting do
+  @behaviour Ussd.Action
+
+  @impl Ussd.Action
+  def execute(context) do
+    record = Ussd.Record.new(Ussd.Context.uid(context), Ussd.Context.gid(context))
+
+    if Ussd.Record.has?(record, "name"), do: EngineTest.Greet, else: EngineTest.AskName
+  end
+end
+
+defmodule EngineTest.Greet do
+  use Ussd.State
+
+  transition Ussd.Decisions.Fallback.new(), to: EngineTest.LoadGreeting
+
+  @impl Ussd.State
+  def render(context) do
+    record = Ussd.Record.new(Ussd.Context.uid(context), Ussd.Context.gid(context))
+
+    Ussd.Menu.build() |> Ussd.Menu.text("Hello #{Ussd.Record.get(record, "name", "stranger")}")
+  end
+end
+
+defmodule EngineTest.OtherCache do
+  @behaviour Ussd.Cache
+
+  alias Ussd.Cache.ETS
+
+  @impl Ussd.Cache
+  def get(key, default), do: ETS.get("other:" <> key, default)
+
+  @impl Ussd.Cache
+  def set(key, value, ttl), do: ETS.set("other:" <> key, value, ttl)
+
+  @impl Ussd.Cache
+  def has?(key), do: ETS.has?("other:" <> key)
+
+  @impl Ussd.Cache
+  def increment(key, amount), do: ETS.increment("other:" <> key, amount)
+
+  @impl Ussd.Cache
+  def decrement(key, amount), do: ETS.decrement("other:" <> key, amount)
+
+  @impl Ussd.Cache
+  def forget(key), do: ETS.forget("other:" <> key)
+end
+
 defmodule UssdTest do
   use ExUnit.Case, async: false
 
@@ -501,5 +563,114 @@ defmodule UssdTest do
 
     {message, _} = dispatch(Context.new(new_uid, gid, "no"), EngineTest.Welcome, continuing)
     assert message == "Welcome\n1. Airtime"
+  end
+
+  describe "saved values after a session resumes" do
+    setup do
+      %{gid: "gid-#{unique()}", old_uid: "uid-#{unique()}-old", new_uid: "uid-#{unique()}-new"}
+    end
+
+    test ":continue mode keeps them for screens, callbacks and actions", %{gid: gid, old_uid: old_uid, new_uid: new_uid} do
+      continuing = {:continue, 60, nil}
+
+      dispatch(Context.new(old_uid, gid, ""), EngineTest.AskName, continuing)
+      dispatch(Context.new(old_uid, gid, "Ama"), EngineTest.AskName, continuing)
+
+      assert {"Hello Ama", false} = dispatch(Context.new(new_uid, gid, ""), EngineTest.AskName, continuing)
+      assert {"Hello Ama", false} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.AskName, continuing)
+    end
+
+    test ":continue mode keeps them through a second redial", %{gid: gid, old_uid: old_uid, new_uid: new_uid} do
+      continuing = {:continue, 60, nil}
+
+      dispatch(Context.new(old_uid, gid, ""), EngineTest.AskName, continuing)
+      dispatch(Context.new(new_uid, gid, ""), EngineTest.AskName, continuing)
+      dispatch(Context.new(new_uid, gid, "Ama"), EngineTest.AskName, continuing)
+
+      assert {"Hello Ama", false} = dispatch(Context.new("uid-#{unique()}", gid, ""), EngineTest.AskName, continuing)
+    end
+
+    test ":confirm mode keeps them when the caller says yes", %{gid: gid, old_uid: old_uid, new_uid: new_uid} do
+      continuing = {:confirm, 60, EngineTest.ConfirmResume}
+
+      dispatch(Context.new(old_uid, gid, ""), EngineTest.AskName, continuing)
+      dispatch(Context.new(old_uid, gid, "Ama"), EngineTest.AskName, continuing)
+      dispatch(Context.new(new_uid, gid, ""), EngineTest.AskName, continuing)
+
+      assert {"Hello Ama", false} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.AskName, continuing)
+      assert {"Hello Ama", false} = dispatch(Context.new(new_uid, gid, "1"), EngineTest.AskName, continuing)
+    end
+
+    test ":confirm mode leaves them behind when the caller says no", %{gid: gid, old_uid: old_uid, new_uid: new_uid} do
+      continuing = {:confirm, 60, EngineTest.ConfirmResume}
+
+      dispatch(Context.new(old_uid, gid, ""), EngineTest.LoadGreeting, continuing)
+      dispatch(Context.new(old_uid, gid, "Ama"), EngineTest.LoadGreeting, continuing)
+      dispatch(Context.new(new_uid, gid, ""), EngineTest.LoadGreeting, continuing)
+
+      assert {"Your name?", false} = dispatch(Context.new(new_uid, gid, "2"), EngineTest.LoadGreeting, continuing)
+    end
+
+    test "a paginated list resumes on the page the caller left", %{gid: gid, old_uid: old_uid, new_uid: new_uid} do
+      continuing = {:continue, 60, nil}
+
+      dispatch(Context.new(old_uid, gid, ""), EngineTest.Catalog, continuing)
+      {second_page, _} = dispatch(Context.new(old_uid, gid, "#"), EngineTest.Catalog, continuing)
+
+      assert {^second_page, _} = dispatch(Context.new(new_uid, gid, ""), EngineTest.Catalog, continuing)
+    end
+
+    test "the gateway and telemetry still get the new session id", %{gid: gid, old_uid: old_uid, new_uid: new_uid} do
+      test_process = self()
+      handler = "resume-#{unique()}"
+
+      :telemetry.attach(
+        handler,
+        [:ussd, :state, :entered],
+        fn _event, _measurements, metadata, _config -> send(test_process, {:entered, Context.uid(metadata.context)}) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      dispatch(Context.new(old_uid, gid, ""), EngineTest.AskName, {:continue, 60, nil})
+
+      reply =
+        Ussd.build(Context.new(new_uid, gid, ""))
+        |> Ussd.use_initial_state(EngineTest.AskName)
+        |> Ussd.use_continuing_state(:continue, 60)
+        |> Ussd.use_response(Ussd.Responses.Nalo)
+        |> Ussd.run()
+
+      assert reply["USERID"] == new_uid
+      assert_received {:entered, ^new_uid}
+    end
+
+    test "Ussd.Test record assertions follow the resumed session" do
+      Ussd.Test.build(EngineTest.AskName)
+      |> Ussd.Test.use_continuing_state(:continue, 60)
+      |> Ussd.Test.start()
+      |> Ussd.Test.input("Ama")
+      |> Ussd.Test.timeout(0)
+      |> Ussd.Test.assert_see("Hello Ama")
+      |> Ussd.Test.assert_record_has("name", "Ama")
+    end
+  end
+
+  test "pagination works with a cache set through use_store/2" do
+    uid = "uid-#{unique()}"
+    gid = "gid-#{unique()}"
+
+    run = fn input ->
+      Ussd.build(Context.new(uid, gid, input))
+      |> Ussd.use_initial_state(EngineTest.Catalog)
+      |> Ussd.use_store(EngineTest.OtherCache)
+      |> Ussd.use_response(fn _context, message, _terminating? -> message end)
+      |> Ussd.run()
+    end
+
+    first_page = run.("")
+
+    refute run.("#") == first_page
   end
 end
