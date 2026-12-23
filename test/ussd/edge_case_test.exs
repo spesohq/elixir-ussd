@@ -245,7 +245,7 @@ defmodule Ussd.EdgeCaseTest do
   test "decisions can be described when the order of their fields is unknown" do
     alias Ussd.Decisions.{Between, Equal, Fallback}
 
-    assert Ussd.FlowIntrospection.describe_decision(Between.new(1, 10)) == "Between(1, 10)"
+    assert Ussd.FlowIntrospection.describe_decision(Between.new(1, 10), [:low, :high]) == "Between(1, 10)"
     assert Ussd.FlowIntrospection.describe_decision(Between.new(1, 10), :unknown) == "Between(high: 10, low: 1)"
     assert Ussd.FlowIntrospection.describe_decision(Equal.new("1"), :unknown) == "Equal('1')"
     assert Ussd.FlowIntrospection.describe_decision(Fallback.new(), :unknown) == "Fallback"
