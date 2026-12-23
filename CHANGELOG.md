@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 ### Added
 
@@ -46,6 +46,7 @@
   session that can be resumed.
 - `Ussd.Test.use_exception_handler/2` and `use_store/2` win over a configurator.
 - `mix ussd.graph` and `mix ussd.lint` accept decisions with any kind of value.
+- `mix ussd.graph` and `mix ussd.lint` work on Elixir 1.13. Before, they crashed there.
 
 ## 0.3.4
 
