@@ -34,7 +34,7 @@ Then write the flow down before coding: each screen, its text, and where each an
 - Your server has 8 seconds to reply to Speso. Do anything slow in a background job, such as payments, SMS and supplier calls.
 - A session closes after 5 minutes without an answer, or after 30 requests. Keep flows short.
 - Keep each screen under 160 characters. Paginate lists, and use `truncate` for long text.
-- Use `0` for back on every screen after the first. Do not also use it as a list item.
+- Use `0` for back on every screen after the first. Do not also use it as a list item. On a screen that asks for a PIN, match it with `Regex.new(~r/^0$/)`, because `Equal.new("0")` also matches the PIN `0000`.
 - Show a confirmation screen with the full details before anything that costs money.
 - When an answer is wrong, say so. Send `Fallback` to an error screen with `back Fallback.new()`, which returns to the question. Do not use a `transition` to return, because that leaves the error screen in the back history.
 - Letters outside the basic SMS alphabet, such as `ç`, `ê` or `ɛ`, can cut the limit to about 70 characters for the whole screen or SMS. Shorten those texts, or leave the accent out.
@@ -61,6 +61,7 @@ Then write the flow down before coding: each screen, its text, and where each an
 
 - `Ussd.Context.gid/1` is the phone number. Trust it only after checking the request signature.
 - Store a PIN hashed, with a library such as `pbkdf2_elixir` or `bcrypt_elixir`. Never log it, and add `redact: true` to the schema field.
+- Phoenix logs request parameters at the debug level, and `input` holds the PIN. Add `config :phoenix, :filter_parameters, ["password", "input"]`.
 - If a PIN must wait between two screens, such as "enter it again", use `set_encrypted/4` with a short `ttl:`, then forget it.
 - Limit wrong PINs for each phone number, not each session, because redialing starts a new session. Keep `failed_pin_attempts` and `pin_locked_until` on the customer, increase the count with `Repo.update_all(query, inc: [...])` before checking the PIN, so calls at the same time cannot get extra guesses. Reset both after a correct PIN.
 
@@ -104,7 +105,7 @@ end
 
 Use a pipeline with `plug :accepts, ["json"]` and `plug MyAppWeb.VerifySpeso`, not the `:browser` one, which needs a CSRF token. `Ussd.run/1` returns a map for Speso, so reply with `json(conn, reply)`.
 
-Speso sends `session_id`, `msisdn`, `network` (`MTN`, `VOD` or `ATL`), `input` and `type`. Pass the network to your screens with `Ussd.Context.with_bag(context, %{network: params["network"]})`.
+Speso sends `session_id`, `msisdn`, `network` (`MTN`, `VOD` or `ATL`), `input` and `type`. `type` is `initiation` when the customer dials, and `response` after that. Pass the network to your screens with `Ussd.Context.with_bag(context, %{network: params["network"]})`.
 
 ## 6. Admin pages
 

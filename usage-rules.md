@@ -12,8 +12,9 @@ Create modules with the generators, then check your work:
 
 - `mix ussd.gen.state Welcome --initial` creates a first screen. Drop `--initial` for any other screen, or use `--continue` for one that asks to resume.
 - `mix ussd.gen.action`, `ussd.gen.decision`, `ussd.gen.response`, `ussd.gen.configurator` and `ussd.gen.exception_handler` create the other modules.
-- `mix ussd.lint` finds dead ends and broken transitions. Run it after every change to a flow. If the flow starts with an action, name that module and the screens your actions open, because lint does not find them.
+- `mix ussd.lint` finds dead ends and broken transitions. Run it after every change to a flow. If the flow starts with an action, name that action. Lint cannot see where an action leads, so it may warn that those screens are not reached, but it still checks them for errors.
 - `mix ussd.graph MyApp.Ussd.States.Welcome` prints the flow as a Mermaid diagram.
+- Add `:ussd` to `import_deps` in `.formatter.exs`, so `mix format` keeps `transition`, `back` and the others without brackets.
 - `mix ussd.simulate` is interactive. Leave it to the user, and use `Ussd.Test` instead.
 
 ## States
@@ -53,7 +54,7 @@ defmodule MyApp.Ussd.States.Amount do
 
   def save_amount(context) do
     Ussd.Record.new(Ussd.Context.uid(context), Ussd.Context.gid(context))
-    |> Ussd.Record.set("amount", Ussd.Context.input(context), ttl: 300)
+    |> Ussd.Record.set("amount", Ussd.Context.input(context), ttl: 3600)
   end
 end
 
@@ -95,6 +96,7 @@ end
 - All are in `Ussd.Decisions` and built with `new`: `Equal`, `NotEqual`, `Between`, `NotBetween`, `GreaterThan`, `GreaterThanOrEqualTo`, `LessThan`, `LessThanOrEqualTo`, `In`, `NotIn`, `IsNumeric`, `Length`, `Regex`, `Fallback`.
 - `In` and `NotIn` take a list: `In.new(["1", "2"])`.
 - Number decisions accept decimals. For whole numbers only, use `Ussd.Decisions.Regex.new(~r/^[0-9]+$/)`.
+- `Equal` and `In` compare numbers by value, so `Equal.new("0")` also matches `0000`. Where that matters, such as a back key on a PIN screen, use `Ussd.Decisions.Regex.new(~r/^0$/)`.
 
 ## Actions
 
@@ -117,7 +119,7 @@ end
 
 - `Ussd.Context.uid/1` is the session ID, `gid/1` is the phone number and `input/1` is the latest answer.
 - `Ussd.Record` values belong to one session. Pass `public: true` when saving and reading to keep a value under the phone number, across sessions.
-- Always pass a `ttl:` in seconds when saving. Without one, the value never expires.
+- Always pass a `ttl:` in seconds when saving. Without one, the value never expires. Each answer keeps the session open, but does not extend values you saved. Use an hour (`3600`), so an answer cannot expire in the middle of a call.
 - Save PINs and other private values with `set_encrypted/4`, and read them with `get_encrypted/4`. Both need `config :ussd, :encryption_key`.
 - The default cache keeps sessions in memory on one node. With more than one, write a shared `Ussd.Cache` module and set `config :ussd, :cache`.
 

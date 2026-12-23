@@ -204,9 +204,9 @@ defmodule Ussd.Test do
       Ussd.build(context)
       |> Ussd.use_initial_state(test.initial_state)
       |> Ussd.use_continuing_state(test.continuing_mode, test.continuing_ttl, test.continuing_state)
+      |> apply_configurators(test.configurators)
       |> apply_optional(test.store, &Ussd.use_store/2)
       |> apply_optional(test.exception_handler, &Ussd.use_exception_handler/2)
-      |> apply_configurators(test.configurators)
       |> Ussd.use_response(test.response || fn _context, message, terminating? -> {message, terminating?} end)
 
     result = Ussd.run(ussd)

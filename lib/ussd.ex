@@ -177,7 +177,7 @@ defmodule Ussd do
     end
 
     if ussd.continuing_mode != :start do
-      handle_continuing_spur(record, terminating?, ussd.continuing_ttl)
+      refresh_continuing(record, terminating?, ussd.continuing_ttl)
     end
 
     ussd.response.(ussd.context, message, terminating?)
@@ -209,7 +209,7 @@ defmodule Ussd do
       cond do
         Record.has?(record, @init) ->
           live = Record.get(record, @live) || raise ActiveStateNotFoundError
-          next = if resuming?, do: live, else: live |> next_state(context, record) |> actionable(context)
+          next = if resuming?, do: live, else: advance(live, context, record)
           keep_alive(record, next, ttl)
           next
 
@@ -278,30 +278,44 @@ defmodule Ussd do
 
   defp heal_pending_session(_ussd, _record), do: false
 
+  defp advance(live, context, record) do
+    {direction, next} = next_state(live, context, record)
+    next = actionable(next, context)
+
+    # An action may show the same screen again, which is not a move.
+    if direction == :forward and next != live do
+      push_back_state(record, live)
+      Record.forget(record, truncate_key(next))
+    end
+
+    next
+  end
+
+  # Returns the next state or action, and whether the customer moved forward to it.
   defp next_state(state_module, context, record) do
     input = Context.input(context)
 
     [&try_truncate/4, &try_paginate/4, &try_back/4, &try_transition/4]
     |> Enum.reduce_while(:no_match, fn trial, :no_match ->
       case trial.(state_module, context, record, input) do
-        {:matched, next} -> {:halt, {:matched, next}}
         :no_match -> {:cont, :no_match}
+        matched -> {:halt, matched}
       end
     end)
     |> case do
-      {:matched, next} -> next
       :no_match -> raise NextStateNotFoundError, state: state_module
+      matched -> matched
     end
   end
 
   defp try_truncate(state_module, context, record, input) do
     with {limit, ending, more} <- state_module.__truncate__(),
-         content = to_string(state_module.render(context)),
-         true <- limit <= byte_size(content),
+         content = state_module.render(context) |> to_string() |> String.trim(),
+         true <- String.length(content) > limit,
          true <- Decision.decide(more, input) do
-      items = Ussd.Wordwrap.chunks(content, limit - (byte_size(ending) + 1))
+      items = truncated_parts(content, limit, ending)
       limit_key = truncate_key(state_module)
-      current = Record.get(record, limit_key, 1)
+      current = min(Record.get(record, limit_key, 1), length(items))
 
       if length(items) > current do
         track(record, limit_key, current + 1)
@@ -353,10 +367,8 @@ defmodule Ussd do
       end
 
     if moved? do
-      page_key = state_module.__page_key__()
-      current_page = Record.get(record, page_key, 1)
       delta = if direction == :next, do: 1, else: -1
-      track(record, page_key, current_page + delta)
+      track(record, state_module.__page_key__(), state_module.current_page(context) + delta)
       reset_truncate_counter(state_module, record)
     end
 
@@ -391,13 +403,12 @@ defmodule Ussd do
     end
   end
 
-  defp try_transition(state_module, context, record, input) do
+  defp try_transition(state_module, context, _record, input) do
     state_module.__transitions__()
     |> Enum.reduce_while(:no_match, fn {decision, to, callback}, :no_match ->
       if Decision.decide(decision, input) do
         run_callback(callback, context)
-        if to != state_module, do: push_back_state(record, state_module)
-        {:halt, {:matched, to}}
+        {:halt, {:forward, to}}
       else
         {:cont, :no_match}
       end
@@ -434,26 +445,26 @@ defmodule Ussd do
   end
 
   defp limit(state_module, menu, record) do
-    content = to_string(menu)
+    content = menu |> to_string() |> String.trim()
 
-    case state_module.__truncate__() do
-      nil ->
-        {content, false}
+    with {limit, ending, _more} <- state_module.__truncate__(),
+         true <- String.length(content) > limit do
+      items = truncated_parts(content, limit, ending)
+      current = min(Record.get(record, truncate_key(state_module), 1), length(items))
+      chunk = Enum.at(items, current - 1)
 
-      {limit, _ending, _more} when limit > byte_size(content) ->
-        {content, false}
-
-      {limit, ending, _more} ->
-        items = Ussd.Wordwrap.chunks(content, limit - (byte_size(ending) + 1))
-        current = Record.get(record, truncate_key(state_module), 1)
-        chunk = Enum.at(items, current - 1, "")
-
-        if length(items) > current do
-          {"#{chunk}\n#{ending}", true}
-        else
-          {chunk, false}
-        end
+      if length(items) > current do
+        {"#{chunk}\n#{ending}", true}
+      else
+        {chunk, false}
+      end
+    else
+      _fits -> {content, false}
     end
+  end
+
+  defp truncated_parts(content, limit, ending) do
+    Ussd.Wordwrap.chunks(content, max(1, limit - (String.length(ending) + 1)))
   end
 
   defp terminating?(state_module, more?, context) do
@@ -468,6 +479,13 @@ defmodule Ussd do
     message = ussd.exception_handler.(exception)
     record = Record.new(Context.uid(ussd.context), Context.gid(ussd.context), ussd.store)
     {message, true, record}
+  end
+
+  # A cache that is down must not replace the message the customer is about to see.
+  defp refresh_continuing(record, terminating?, ttl) do
+    handle_continuing_spur(record, terminating?, ttl)
+  rescue
+    exception -> Logger.error("USSD session could not be kept for a redial: #{Exception.message(exception)}")
   end
 
   defp handle_continuing_spur(record, terminating?, ttl) do
@@ -519,7 +537,18 @@ defmodule Ussd do
   defp keep_alive(record, live, ttl) do
     values = %{@live => live, @init => true, @stack => Record.get(record, @stack, [])}
 
-    Record.set_many(record, values, ttl: ttl)
+    positions =
+      for key <- position_keys(live), value = Record.get(record, key), into: %{}, do: {key, value}
+
+    Record.set_many(record, Map.merge(values, positions), ttl: ttl)
+
+    if locale = Record.locale(record), do: Record.set_locale(record, locale, ttl: ttl)
+  end
+
+  defp position_keys(state_module) do
+    if function_exported?(state_module, :__page_key__, 0),
+      do: [truncate_key(state_module), state_module.__page_key__()],
+      else: [truncate_key(state_module)]
   end
 
   # A session has to outlive session_ttl when a redial may still resume it.

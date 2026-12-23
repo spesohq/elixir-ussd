@@ -90,13 +90,15 @@ defmodule Ussd.Record do
     end
   end
 
-  @doc "The locale last set for this session via `set_locale/2`, or `nil`."
+  @doc "The locale last set for this session via `set_locale/3`, or `nil`."
   @spec locale(t()) :: String.t() | nil
   def locale(%__MODULE__{} = record), do: get(record, "__locale__")
 
-  @doc "Persists the caller's chosen locale across requests in this session."
-  @spec set_locale(t(), String.t()) :: :ok
-  def set_locale(%__MODULE__{} = record, locale), do: set(record, "__locale__", locale)
+  @doc "Persists the caller's chosen locale across requests in this session. Pass `ttl:` in seconds to let it expire."
+  @spec set_locale(t(), String.t(), keyword()) :: :ok
+  def set_locale(%__MODULE__{} = record, locale, opts \\ []) do
+    set(record, "__locale__", locale, Keyword.take(opts, [:ttl]))
+  end
 
   @doc "Adds `amount` (default 1) to `key`, starting from 0 if unset, and returns the new value."
   @spec increment(t(), String.t(), integer(), keyword()) :: integer()

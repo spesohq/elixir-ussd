@@ -1,49 +1,34 @@
 defmodule Ussd.Wordwrap do
   @moduledoc """
-  Splits long text into `width`-wide chunks for `truncate/1`.
+  Splits long text into parts of at most `width` characters for `truncate/1`.
 
-  Not a byte-for-byte port of PHP's `wordwrap()` - this treats every run of
-  whitespace (including newlines) as breakable, then greedily packs words back into
-  lines up to `width` characters, hard-splitting any single word longer than `width`.
+  Breaks at a space or a new line where it can, and keeps the other new lines, so the
+  options of a menu stay on their own lines. A single word longer than `width` is cut.
   """
 
   @spec chunks(String.t(), pos_integer()) :: [String.t()]
   def chunks(content, width) when is_binary(content) and width > 0 do
-    content
-    |> String.split(~r/\s+/, trim: true)
-    |> Enum.flat_map(&split_long_word(&1, width))
-    |> pack_lines(width)
+    content |> String.trim() |> split(width, [])
   end
 
-  defp split_long_word(word, width) do
-    if String.length(word) <= width do
-      [word]
+  defp split(rest, width, parts) do
+    if String.length(rest) <= width do
+      finish(rest, parts)
     else
-      word
-      |> String.to_charlist()
-      |> Enum.chunk_every(width)
-      |> Enum.map(&List.to_string/1)
+      part = next_part(rest, width)
+      rest = rest |> String.slice(String.length(part)..-1//1) |> String.trim_leading()
+
+      split(rest, width, [part | parts])
     end
   end
 
-  defp pack_lines(words, width) do
-    {lines, current} =
-      Enum.reduce(words, {[], ""}, fn word, {lines, current} ->
-        cond do
-          current == "" ->
-            {lines, word}
+  defp finish("", [_part | _parts] = parts), do: Enum.reverse(parts)
+  defp finish(rest, parts), do: Enum.reverse([rest | parts])
 
-          String.length(current) + 1 + String.length(word) <= width ->
-            {lines, current <> " " <> word}
-
-          true ->
-            {[current | lines], word}
-        end
-      end)
-
-    case Enum.reverse(if current == "", do: lines, else: [current | lines]) do
-      [] -> [""]
-      lines -> lines
+  defp next_part(rest, width) do
+    case Regex.run(~r/^(.*\S)\s/us, String.slice(rest, 0, width + 1)) do
+      [_match, part] -> part
+      nil -> String.slice(rest, 0, width)
     end
   end
 end

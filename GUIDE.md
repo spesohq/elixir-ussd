@@ -117,7 +117,7 @@ the old session ID to the new one.
 | `decrement/4` | Takes away 1 and returns the new number. |
 | `forget/3` | Deletes a value. |
 | `forget_many/3` | Deletes several values. |
-| `locale/1`, `set_locale/2` | Reads or saves the session's language. |
+| `locale/1`, `set_locale/3` | Reads or saves the session's language. |
 | `set_encrypted/4`, `get_encrypted/4` | Saves or reads an encrypted value. See [Encrypted Records](#encrypted-records). |
 
 ```elixir
@@ -312,16 +312,18 @@ Use `truncate` when the text may be too long for one screen. Some providers limi
 characters a screen can have. The customer types the `more` key to read the next part.
 
 ```elixir
-truncate limit: 160, ending: "\n0. More", more: Equal.new("0")
+truncate limit: 160, ending: "0. More", more: Equal.new("0")
 ```
 
 | Option | What it is |
 | --- | --- |
-| `limit` | The most characters to show at once. |
-| `ending` | The text at the end of each part, which tells the customer how to read more. |
+| `limit` | The most characters to show at once, including the ending. |
+| `ending` | The last line, which tells the customer how to read more. |
 | `more` | The answer that opens the next part. |
 
-After the last part, answers go to `transition` and `back` as usual.
+After the last part, answers go to `transition` and `back` as usual. A customer who opens the
+screen again starts at the first part. One who comes back to it with `back` sees the part
+they left.
 
 ## Actions & Conditional Branching
 
@@ -460,7 +462,7 @@ toolkit which backend to use:
 
 ```elixir
 # mix.exs
-{:gettext, "~> 0.20"}
+{:gettext, "~> 1.0"}
 
 # config/config.exs
 config :ussd, :gettext_backend, MyApp.Gettext
@@ -470,7 +472,7 @@ config :ussd, :gettext_backend, MyApp.Gettext
 Ussd.Menu.build() |> Ussd.Menu.trans_line("greeting", %{name: caller_name})
 ```
 
-Save the customer's language with `Ussd.Record.set_locale/2`. The toolkit uses it on every
+Save the customer's language with `Ussd.Record.set_locale/3`. The toolkit uses it on every
 later request in that session, so a customer who picks French once sees French until the
 session ends.
 
@@ -602,6 +604,8 @@ It reports **errors**:
 
 - A `transition` leads to a module that does not exist, or that is not a state or an
   action.
+- The decision in a `transition`, `back`, `paginate` or `truncate` is not a
+  `Ussd.Decision`, for example `back "0"` instead of `back Equal.new("0")`.
 - A screen has no `transition`, `back` or `terminate`. Any answer on it would raise
   `NextStateNotFoundError`.
 
@@ -610,6 +614,10 @@ And **warnings**:
 - A screen you only reach with `back` has no `transition` or `terminate` of its own.
 - Two transitions match the same answer, so the second one can never run.
 - A screen exists, but no flow reaches it.
+
+The check cannot see where an action leads, so it may warn about screens that only an
+action opens. Those screens are still checked for errors. If a flow starts with an action,
+name it: `mix ussd.lint MyApp.Ussd.Actions.LoadAccount`.
 
 With `--strict`, warnings also make the command fail. Use it in CI.
 

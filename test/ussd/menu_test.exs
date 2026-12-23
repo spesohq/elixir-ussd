@@ -1,5 +1,12 @@
+defmodule Ussd.MenuTest.Gettext do
+  use Gettext.Backend, otp_app: :ussd
+
+  @impl Gettext.Backend
+  def handle_missing_translation(locale, _domain, _context, message, _bindings), do: {:default, "#{locale}: #{message}"}
+end
+
 defmodule Ussd.MenuTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias Ussd.Exceptions.NoGettextBackendConfiguredError
   alias Ussd.Menu
@@ -55,6 +62,25 @@ defmodule Ussd.MenuTest do
   test "trans/4 raises without a configured Gettext backend" do
     assert_raise NoGettextBackendConfiguredError, fn ->
       Menu.build() |> Menu.trans("greeting")
+    end
+  end
+
+  describe "with a gettext backend" do
+    setup do
+      Application.put_env(:ussd, :gettext_backend, Ussd.MenuTest.Gettext)
+      on_exit(fn -> Application.delete_env(:ussd, :gettext_backend) end)
+    end
+
+    test "trans/4 uses the given locale, even when the backend has its own" do
+      Gettext.put_locale(Ussd.MenuTest.Gettext, "en")
+
+      menu =
+        Menu.build()
+        |> Menu.trans_line("Hello", %{}, "fr")
+        |> Menu.trans("Bye")
+
+      assert to_string(menu) == "fr: Hello\nen: Bye"
+      assert Gettext.get_locale(Ussd.MenuTest.Gettext) == "en"
     end
   end
 end

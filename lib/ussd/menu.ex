@@ -91,7 +91,15 @@ defmodule Ussd.Menu do
   """
   @spec format(t(), String.t() | charlist(), [term()]) :: t()
   def format(%__MODULE__{} = menu, format, args \\ []) do
-    text(menu, :io_lib.format(format, args) |> IO.iodata_to_binary())
+    text(menu, format |> to_string() |> unicode_format() |> to_charlist() |> :io_lib.format(args) |> IO.chardata_to_string())
+  end
+
+  # Erlang reads text given to ~s as Latin-1, which breaks accents. ~ts reads it as Unicode.
+  defp unicode_format(format) do
+    Regex.replace(~r/~~|~(-?(?:\d+|\*)?(?:\.(?:\d+|\*)?(?:\..)?)?)s/us, format, fn
+      "~~", _modifiers -> "~~"
+      _match, modifiers -> "~#{modifiers}ts"
+    end)
   end
 
   @doc "Appends another menu's content, or the menu built by a `(menu -> menu)` function."
@@ -122,7 +130,7 @@ defmodule Ussd.Menu do
     end
 
     if locale do
-      Gettext.with_locale(locale, fn -> Gettext.gettext(backend, key, bindings) end)
+      Gettext.with_locale(backend, locale, fn -> Gettext.gettext(backend, key, bindings) end)
     else
       Gettext.gettext(backend, key, bindings)
     end

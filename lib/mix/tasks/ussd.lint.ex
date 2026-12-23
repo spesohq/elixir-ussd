@@ -9,7 +9,10 @@ defmodule Mix.Tasks.Ussd.Lint do
   With no arguments, discovers every compiled module under `config :ussd, :namespace`
   that flags itself `initial: true` (see `use Ussd.State`) and walks from there. Pass
   one or more state modules explicitly to lint a specific flow (or one whose entry
-  points aren't flagged initial).
+  points aren't flagged initial). If your flow starts with an action, pass that action.
+
+  An action chooses its next screen in code. When a flow passes through one, the screens
+  that cannot be followed are still checked, and reported as not reached.
 
   `--strict` makes warnings (not just errors) fail the command.
   """
@@ -25,11 +28,9 @@ defmodule Mix.Tasks.Ussd.Lint do
     Mix.Task.run("compile")
     {opts, argv} = OptionParser.parse!(args, strict: @switches)
 
-    all_states = discover_states()
-
     roots =
       case argv do
-        [] -> Enum.filter(all_states, &initial_state?/1)
+        [] -> Enum.filter(discover_states(), &initial_state?/1)
         names -> Enum.map(names, &Module.concat([&1]))
       end
 
@@ -37,35 +38,52 @@ defmodule Mix.Tasks.Ussd.Lint do
       Mix.raise("""
       No root states were given, and none could be discovered automatically under the \
       "ussd.namespace" config (currently #{inspect(Ussd.Generators.namespace())}). \
-      Pass one or more state modules explicitly, e.g. mix ussd.lint MyApp.Ussd.States.Welcome\
+      Pass one or more state or action modules explicitly, e.g. mix ussd.lint MyApp.Ussd.States.Welcome\
       """)
     end
 
-    {errors, warnings, visited} =
-      Enum.reduce(roots, {[], [], MapSet.new()}, fn root, {errors, warnings, visited} ->
-        walk(root, visited, errors, warnings)
-      end)
+    {errors, warnings, reached_count} = check(roots)
 
-    warnings =
-      Enum.reduce(all_states, warnings, fn module, warnings ->
-        if MapSet.member?(visited, module) or continue_state?(module) do
-          warnings
-        else
-          message =
-            "Not reached from the given root state(s). Remove it if unused, or pass its own " <>
-              "entry point to mix ussd.lint if it belongs to a separate flow."
-
-          [{module, message} | warnings]
-        end
-      end)
-
-    report(Enum.reverse(errors), Enum.reverse(warnings), MapSet.size(visited))
+    report(errors, warnings, reached_count)
 
     cond do
       errors != [] -> System.halt(1)
       opts[:strict] && warnings != [] -> System.halt(1)
       true -> :ok
     end
+  end
+
+  @doc false
+  @spec check([module()]) :: {[{module(), String.t()}], [{module(), String.t()}], non_neg_integer()}
+  def check(roots) do
+    {errors, warnings, visited} =
+      Enum.reduce(roots, {[], [], MapSet.new()}, fn root, {errors, warnings, visited} ->
+        walk(root, visited, errors, warnings)
+      end)
+
+    unreached = Enum.reject(discover_states(), &(MapSet.member?(visited, &1) or continue_state?(&1)))
+    reached_count = MapSet.size(visited)
+
+    warnings =
+      Enum.reduce(unreached, warnings, fn module, warnings ->
+        message =
+          "Not reached from the given root state(s). Remove it if unused, or pass its own " <>
+            "entry point to mix ussd.lint if it belongs to a separate flow."
+
+        [{module, message} | warnings]
+      end)
+
+    # An action chooses its next screen in code, so the walk cannot follow it to the screens behind it.
+    {errors, warnings, _visited} =
+      if Enum.any?(visited, &action?/1) do
+        Enum.reduce(unreached, {errors, warnings, visited}, fn module, {errors, warnings, visited} ->
+          walk(module, visited, errors, warnings)
+        end)
+      else
+        {errors, warnings, visited}
+      end
+
+    {Enum.reverse(errors), Enum.reverse(warnings), reached_count}
   end
 
   defp walk(module, visited, errors, warnings) do
@@ -79,12 +97,16 @@ defmodule Mix.Tasks.Ussd.Lint do
       not FlowIntrospection.routable_module?(module) ->
         {[{module, "Does not implement Ussd.State or Ussd.Action."} | errors], warnings, MapSet.put(visited, module)}
 
-      FlowIntrospection.action_module?(module) and not FlowIntrospection.state_module?(module) ->
+      action?(module) ->
         {errors, warnings, MapSet.put(visited, module)}
 
       true ->
         lint_state(module, MapSet.put(visited, module), errors, warnings)
     end
+  end
+
+  defp action?(module) do
+    FlowIntrospection.action_module?(module) and not FlowIntrospection.state_module?(module)
   end
 
   defp lint_state(module, visited, errors, warnings) do
@@ -94,8 +116,27 @@ defmodule Mix.Tasks.Ussd.Lint do
 
     {errors, warnings} = check_reachability(module, transitions, back, terminate?, errors, warnings)
 
+    errors =
+      for {macro, decision} <- decisions(module), not FlowIntrospection.decision?(decision), reduce: errors do
+        errors ->
+          [{module, "#{macro} decision #{inspect(decision)} does not implement Ussd.Decision."} | errors]
+      end
+
     Enum.reduce(transitions, {%{}, errors, warnings, visited}, &check_transition(module, &1, &2))
     |> then(fn {_seen, errors, warnings, visited} -> {errors, warnings, visited} end)
+  end
+
+  defp decisions(module) do
+    transitions = for {decision, _to, _callback} <- module.__transitions__(), do: {"transition/2", decision}
+    back = with {decision, _callback} <- module.__back__(), do: [{"back/2", decision}]
+    truncate = with {_limit, _ending, more} <- module.__truncate__(), do: [{"truncate/1", more}]
+
+    paginate =
+      with {next, previous, _callback} <- module.__paginate__() do
+        for decision <- [next, previous], decision != nil, do: {"paginate/1", decision}
+      end
+
+    Enum.concat([transitions, back || [], truncate || [], paginate || []])
   end
 
   defp check_reachability(module, [], nil, false, errors, warnings) do

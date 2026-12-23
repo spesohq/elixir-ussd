@@ -9,6 +9,7 @@ defmodule Ussd.MixProject do
       version: "0.3.4",
       elixir: "~> 1.13",
       start_permanent: Mix.env() == :prod,
+      consolidate_protocols: Mix.env() != :test,
       package: package(),
       name: "Ussd",
       description: description(),
@@ -30,7 +31,7 @@ defmodule Ussd.MixProject do
   defp deps do
     [
       {:telemetry, "~> 1.0"},
-      {:gettext, "~> 0.20", optional: true},
+      {:gettext, "~> 0.20 or ~> 1.0", optional: true},
       {:ex_doc, "~> 0.14", only: :dev, runtime: false},
       {:credo, "~> 1.6", only: [:dev, :test], runtime: false}
     ]

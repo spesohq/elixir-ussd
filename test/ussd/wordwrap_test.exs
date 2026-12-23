@@ -7,8 +7,13 @@ defmodule Ussd.WordwrapTest do
     assert Wordwrap.chunks("the quick brown fox", 10) == ["the quick", "brown fox"]
   end
 
-  test "treats newlines as breakable whitespace" do
-    assert Wordwrap.chunks("one\ntwo\nthree", 100) == ["one two three"]
+  test "keeps the lines of a menu, and breaks between them" do
+    assert Wordwrap.chunks("one\ntwo\nthree", 100) == ["one\ntwo\nthree"]
+    assert Wordwrap.chunks("1.Airtime\n2.Data\n3.Bills\n4.Help", 18) == ["1.Airtime\n2.Data", "3.Bills\n4.Help"]
+  end
+
+  test "counts characters, not bytes" do
+    assert Wordwrap.chunks("éééé éé", 4) == ["éééé", "éé"]
   end
 
   test "hard-splits a single word longer than width" do

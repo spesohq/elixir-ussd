@@ -1,17 +1,25 @@
 defmodule <%= @module %> do
   <%= @use_directive %>
+<%= if @continue? do %>
+  @impl Ussd.ContinueState
+  def confirm, do: Ussd.Decisions.Equal.new("1")
 
+  @impl Ussd.State
+  def render(_context) do
+    Ussd.Menu.build()
+    |> Ussd.Menu.line("Continue where you stopped?")
+    |> Ussd.Menu.line("1. Continue")
+    |> Ussd.Menu.text("2. Start again")
+  end
+<% else %>
   alias Ussd.Decisions.Fallback
 
   transition Fallback.new(), to: __MODULE__
   terminate()
-<%= if @continue? do %>
-  @impl Ussd.ContinueState
-  def confirm, do: Ussd.Decisions.Equal.new("1")
-<% end %>
+
   @impl Ussd.State
   def render(_context) do
     Ussd.Menu.build()
     |> Ussd.Menu.line("<%= @module |> String.split(".") |> List.last() %>")
   end
-end
+<% end %>end

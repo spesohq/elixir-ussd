@@ -3,7 +3,11 @@ defmodule Ussd.Generators do
 
   @spec namespace() :: String.t()
   def namespace do
-    Application.get_env(:ussd, :namespace) || default_namespace()
+    case Application.get_env(:ussd, :namespace) do
+      nil -> default_namespace()
+      module when is_atom(module) -> inspect(module)
+      name -> name
+    end
   end
 
   defp default_namespace do

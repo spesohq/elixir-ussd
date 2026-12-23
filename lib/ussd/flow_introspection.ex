@@ -14,8 +14,13 @@ defmodule Ussd.FlowIntrospection do
   @spec routable_module?(module()) :: boolean()
   def routable_module?(module), do: state_module?(module) or action_module?(module)
 
+  @spec decision?(term()) :: boolean()
+  def decision?(decision), do: Ussd.Decision.impl_for(decision) != nil
+
   @doc "Human-readable label for a decision struct, e.g. `Equal('1')` or `Between(1, 10)`."
-  @spec describe_decision(struct()) :: String.t()
+  @spec describe_decision(term()) :: String.t()
+  def describe_decision(decision) when not is_struct(decision), do: inspect(decision)
+
   def describe_decision(decision) do
     struct_module = decision.__struct__
     name = struct_module |> Module.split() |> List.last()
@@ -29,6 +34,5 @@ defmodule Ussd.FlowIntrospection do
 
   defp format_arg(value) when is_binary(value), do: "'#{value}'"
   defp format_arg(value) when is_list(value), do: "[#{Enum.map_join(value, ", ", &format_arg/1)}]"
-  defp format_arg(%Regex{} = value), do: inspect(value)
-  defp format_arg(value), do: to_string(value)
+  defp format_arg(value), do: inspect(value)
 end

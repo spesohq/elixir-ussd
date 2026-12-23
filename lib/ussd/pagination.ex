@@ -48,11 +48,15 @@ defmodule Ussd.Pagination do
         defoverridable per_page: 1
       end
 
-      @doc "The page currently on record for this session (1-indexed; defaults to 1)."
+      @doc "The page this session is on (1-indexed; defaults to 1), or the last page if the list has become shorter."
       @spec current_page(Ussd.Context.t()) :: pos_integer()
       def current_page(context) do
         record = Ussd.Record.new(Ussd.Context.uid(context), Ussd.Context.gid(context), context.store)
-        Ussd.Record.get(record, page_key(), 1)
+
+        case Ussd.Record.get(record, page_key(), 1) do
+          1 -> 1
+          page -> min(page, last_page(context))
+        end
       end
 
       @doc "The last page number, given `get_items/1`'s length and `per_page/1`."

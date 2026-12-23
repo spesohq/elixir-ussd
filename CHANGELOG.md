@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `Ussd.Record.set_locale/3` accepts a `ttl:`.
+- Formatter settings. Add `:ussd` to `import_deps` in your `.formatter.exs`, and `mix format`
+  keeps `transition`, `back`, `paginate` and `truncate` without brackets.
+- Works with Gettext 1.x. Before, an app that used it could not install this package.
+- The tests now run on Elixir 1.13 to 1.20, with OTP 25 to 29.
+- `Ussd.Context.new/3` accepts `nil` as the input.
+- `config :ussd, :namespace` accepts a module, such as `MyApp.Ussd`.
+
+### Changed
+
+- `truncate` counts characters. Before, it counted bytes, so text with accents was split too
+  early.
+- `mix ussd.lint` checks the screens behind an action, and reports a `transition`, `back`,
+  `paginate` or `truncate` rule whose decision is not a `Ussd.Decision`. It may report errors
+  that it missed before.
+- The guidelines for AI agents now cover PINs such as `0000`, keeping PINs out of the logs, how
+  long to keep saved answers, keeping translations when Gettext merges, and Oban with SQLite.
+
+### Fixed
+
+- `mix ussd.gen.state Resume --continue` creates a screen that can resume. Before, it ended the
+  session as soon as it was shown. If you made one with an older version, remove its
+  `terminate()` and `transition` lines.
+- `Ussd.Menu.trans/4` and `trans_line/4` use the language you pass. Before, the session's
+  language, or one set earlier in the same process, could replace it.
+- A paginated list that has become shorter shows its last page. Before, a customer who had been
+  on a later page saw an empty one.
+- `back` leaves a screen that an action showed again, for example after a wrong amount.
+  Before, it opened the same screen.
+- `truncate` keeps the lines of a menu. Before, it joined them into one. Text that fits the
+  limit exactly is not split.
+- Long text starts at the first part when the customer opens it again, and no longer shows an
+  empty screen when it has become shorter.
+- The page of a list and the language last as long as the rest of the session. Before, a
+  customer who stayed on a list for five minutes went back to page 1.
+- `Ussd.Menu.format/3` works with accents.
+- A counter in `Ussd.Cache.ETS` starts again after it expired. Before, `increment` added to the
+  old value.
+- If the cache is down, the customer still sees the message from your exception handler in a
+  session that can be resumed.
+- `Ussd.Test.use_exception_handler/2` and `use_store/2` win over a configurator.
+- `mix ussd.graph` and `mix ussd.lint` accept decisions with any kind of value.
+
 ## 0.3.4
 
 ### Added

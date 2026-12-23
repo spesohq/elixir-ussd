@@ -51,6 +51,16 @@ defmodule Ussd.RecordTest do
     refute Record.has?(record, "x")
   end
 
+  test "set_locale/3 can expire", %{uid: uid, gid: gid} do
+    record = Record.new(uid, gid)
+
+    Record.set_locale(record, "fr", ttl: 1)
+    assert Record.locale(record) == "fr"
+
+    Process.sleep(1100)
+    assert Record.locale(record) == nil
+  end
+
   test "locale/1 and set_locale/2", %{uid: uid, gid: gid} do
     record = Record.new(uid, gid)
     assert Record.locale(record) == nil

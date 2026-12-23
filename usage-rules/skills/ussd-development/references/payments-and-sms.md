@@ -27,7 +27,7 @@ Set fake values in `config/test.exs`, and read the real ones only outside the te
 
 ## Client
 
-This uses `Req`, which new Phoenix apps include:
+This uses `Req`. Check that it is in `deps` in `mix.exs` for every environment, because another package may bring it in for development only:
 
 ```elixir
 defmodule MyApp.Speso do
@@ -178,7 +178,7 @@ defmodule MyApp.Workers.StartCollection do
 end
 ```
 
-Add the `payments` queue to the Oban config. With a test key the first answer is already `completed`, so the order is settled at once. With a live key the webhook settles it.
+Add the `payments` queue to the Oban config. With SQLite, also set `engine: Oban.Engines.Lite`. With a test key the first answer is already `completed`, so the order is settled at once. With a live key the webhook settles it.
 
 ## Webhook
 
@@ -238,7 +238,7 @@ Webhooks can be missed. Run a job every five minutes that takes `pending` orders
 
 Send SMS from a job, never from a screen. Build the idempotency key from the order, such as `"receipt-#{order.reference}"`, so a retry does not send a second SMS.
 
-- Speso remembers the key for 24 hours, including failed requests.
+- Speso remembers the key for 24 hours, including failed requests. A retry with the same key may get the first error again, so log an SMS that fails every attempt. Do not switch keys after a timeout or a `5xx`, because the first SMS may have been sent.
 - `402` means the SMS balance is empty. Retrying does not help, so log it. After a top-up, send it again with a new key.
 - Never put a PIN or password in an SMS. For one-time codes, use `/otp/request` and `/otp/verify`.
 

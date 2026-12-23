@@ -39,8 +39,9 @@ defmodule Ussd.Cache.ETS do
       [{^key, value, expires_at}] when expires_at > now ->
         value
 
-      [{^key, _value, _expires_at}] ->
-        :ets.delete(@table, key)
+      [{^key, _value, _expires_at} = expired] ->
+        # Only this exact entry: another process may have just stored a new value.
+        :ets.delete_object(@table, expired)
         default
 
       [] ->
@@ -92,14 +93,16 @@ defmodule Ussd.Cache.ETS do
   end
 
   def handle_call({:shift, key, amount}, _from, state) do
+    now = System.monotonic_time(:millisecond)
+
     new_value =
       case :ets.lookup(@table, key) do
-        [{^key, value, expires_at}] when is_integer(value) ->
+        [{^key, value, expires_at}] when is_number(value) and (is_nil(expires_at) or expires_at > now) ->
           new_value = value + amount
           :ets.insert(@table, {key, new_value, expires_at})
           new_value
 
-        _not_found_or_not_numeric ->
+        _missing_expired_or_not_a_number ->
           :ets.insert(@table, {key, amount, nil})
           amount
       end

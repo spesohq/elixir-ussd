@@ -22,12 +22,12 @@ defmodule Ussd.Context do
   Builds a new context. Raises if `uid` or `gid` is empty, mirroring the guarantees
   callers need: every session must be uniquely and group-addressable.
   """
-  @spec new(String.t(), String.t(), String.t()) :: t()
+  @spec new(String.t(), String.t(), String.t() | nil) :: t()
   def new(uid, gid, input) do
     if byte_size(uid) == 0, do: raise(UniqueIdentifierEmptyError)
     if byte_size(gid) == 0, do: raise(GlobalIdentifierEmptyError)
 
-    %__MODULE__{uid: uid, gid: gid, input: input}
+    %__MODULE__{uid: uid, gid: gid, input: input || ""}
   end
 
   @doc """

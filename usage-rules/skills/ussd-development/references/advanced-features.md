@@ -33,13 +33,13 @@ defmodule MyApp.Ussd.States.Bundles do
 end
 ```
 
-In real apps, `get_items/1` reads the database in a fixed order. The action finds the item by its position in the same query. It returns the error screen if the answer is not a whole number or there is no such item. `back` works across actions, because only screens are remembered.
+In real apps, `get_items/1` reads the database in a fixed order. The action finds the item by its position in the same query. It returns the error screen if the answer is not a whole number or there is no such item. `back` works across actions, because only screens are remembered. A list opens on the page the customer last saw in that session.
 
 `Ussd.Record` also has `has?/3`, `set_many/3`, `get_many/4`, `increment/4`, `forget/3` and `forget_many/3`.
 
 ## Languages
 
-Add `{:gettext, "~> 0.20"}` or newer, and name the backend with `config :ussd, :gettext_backend, MyApp.Gettext`. Phoenix apps already have one, usually `MyAppWeb.Gettext`. Texts go in the `default` domain, in `priv/gettext/fr/LC_MESSAGES/default.po`.
+Add `{:gettext, "~> 1.0"}`, and name the backend with `config :ussd, :gettext_backend, MyApp.Gettext`. Phoenix apps already have one, usually `MyAppWeb.Gettext`. Texts go in the `default` domain, in `priv/gettext/fr/LC_MESSAGES/default.po`.
 
 ```elixir
 Ussd.Menu.build()
@@ -47,18 +47,18 @@ Ussd.Menu.build()
 |> Ussd.Menu.trans("0. Back")
 ```
 
-`mix gettext.extract` does not find these texts, so add them to the `.po` files yourself.
+`mix gettext.extract` does not find these texts, so add them to the `.po` files yourself. Add each `msgid` to `priv/gettext/default.pot` too. If that file exists and a text is missing from it, `mix gettext.extract --merge` deletes the translation.
 
 Save the choice in a transition callback. The next screen, and the rest of the session, use it:
 
 ```elixir
 def use_french(context) do
   Ussd.Record.new(Ussd.Context.uid(context), Ussd.Context.gid(context))
-  |> Ussd.Record.set_locale("fr")
+  |> Ussd.Record.set_locale("fr", ttl: 3600)
 end
 ```
 
-`set_locale/2` lasts for one session. To remember it, save the language on the customer. Then start the app with an action that reads it, calls `set_locale/2`, and returns the home screen.
+`set_locale/3` lasts for one session. To remember it, save the language on the customer. Then start the app with an action that reads it, calls `set_locale/3`, and returns the home screen.
 
 Some letters, such as `ɛ` and `ɔ`, do not show on every phone, so test them on a real one.
 
@@ -72,7 +72,7 @@ Ussd.build(context)
 ```
 
 - `:continue` resumes without asking and needs no third argument. `:confirm` asks first. `:start`, the default, always starts again.
-- The customer sees their last screen again, with their saved answers.
+- The customer sees their last screen again, with their saved answers. A session that reached its last screen is not offered again.
 - Ask for the PIN again before taking money in a resumed session.
 - The screen that asks runs in the new session, before your first screen or action, so it does not know the language yet. If the app has languages, also save the choice with `Ussd.Record.set(record, "language", "fr", ttl: 86_400, public: true)`. Read it there with `Ussd.Record.get(record, "language", "en", public: true)`, and pass it on: `Ussd.Menu.trans_line(menu, "Continue?", %{}, language)`.
 
