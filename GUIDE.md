@@ -321,9 +321,12 @@ truncate limit: 160, ending: "0. More", more: Equal.new("0")
 | `ending` | The last line, which tells the customer how to read more. |
 | `more` | The answer that opens the next part. |
 
-After the last part, answers go to `transition` and `back` as usual. A customer who opens the
-screen again starts at the first part. One who comes back to it with `back` sees the part
-they left.
+A line that fits in one part is never cut, so the options of a menu stay whole. `ending` cannot
+be translated, so use one without words, such as `#. >>`, if your app has several languages.
+
+Any answer other than `more` goes to `transition` and `back` as usual, on every part. After the last
+part, `more` does too. A customer who opens the screen again starts at the first part. One
+who comes back to it with `back` sees the part they left.
 
 ## Actions & Conditional Branching
 
@@ -520,7 +523,8 @@ You can also pass a function:
 `Ussd.use_exception_handler(fn _exception -> "Please try again later." end)`.
 
 Without a handler, the toolkit logs the error and the customer sees "Something went wrong.
-Please try again." With your own handler, you decide what to log.
+Please try again." What the customer just typed is left out of the log. With your own handler,
+you decide what to log. Error messages can include the customer's answer, such as a PIN.
 
 The session always ends after an error, because there is no screen left to carry on from.
 
@@ -611,7 +615,7 @@ It reports **errors**:
 
 And **warnings**:
 
-- A screen you only reach with `back` has no `transition` or `terminate` of its own.
+- The first screen only has `back`, so it has nothing to go back to.
 - Two transitions match the same answer, so the second one can never run.
 - A screen exists, but no flow reaches it.
 
@@ -619,7 +623,8 @@ The check cannot see where an action leads, so it may warn about screens that on
 action opens. Those screens are still checked for errors. If a flow starts with an action,
 name it: `mix ussd.lint MyApp.Ussd.Actions.LoadAccount`.
 
-With `--strict`, warnings also make the command fail. Use it in CI.
+With `--strict`, warnings also make the command fail. Use it in CI if none of your flows pass
+through an action.
 
 ## Generators
 

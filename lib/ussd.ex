@@ -42,6 +42,7 @@ defmodule Ussd do
   @curb "__curb__"
   @live "__live__"
   @stack "__stack__"
+  @spots "__spots__"
 
   defstruct context: nil,
             store: nil,
@@ -69,7 +70,7 @@ defmodule Ussd do
     %__MODULE__{
       context: context,
       response: fn _context, message, terminating? -> %{message: message, terminating: terminating?} end,
-      exception_handler: &default_exception_message/1
+      exception_handler: &default_exception_message(&1, Context.input(context))
     }
   end
 
@@ -318,7 +319,7 @@ defmodule Ussd do
       current = min(Record.get(record, limit_key, 1), length(items))
 
       if length(items) > current do
-        track(record, limit_key, current + 1)
+        track_spot(record, limit_key, current + 1)
         {:matched, state_module}
       else
         :no_match
@@ -368,7 +369,7 @@ defmodule Ussd do
 
     if moved? do
       delta = if direction == :next, do: 1, else: -1
-      track(record, state_module.__page_key__(), state_module.current_page(context) + delta)
+      track_spot(record, state_module.__page_key__(), state_module.current_page(context) + delta)
       reset_truncate_counter(state_module, record)
     end
 
@@ -378,7 +379,7 @@ defmodule Ussd do
   defp reset_truncate_counter(state_module, record) do
     if state_module.__truncate__() do
       key = truncate_key(state_module)
-      if Record.get(record, key, 1) > 1, do: track(record, key, 1)
+      if Record.get(record, key, 1) > 1, do: track_spot(record, key, 1)
     end
   end
 
@@ -527,28 +528,33 @@ defmodule Ussd do
     end
   end
 
-  defp default_exception_message(exception) do
-    Logger.error("USSD session ended by an unhandled exception: #{Exception.message(exception)}")
+  defp default_exception_message(exception, input) do
+    message = exception |> Exception.message() |> hide_input(input)
+    Logger.error("USSD session ended by an unhandled exception: #{message}")
 
     "Something went wrong. Please try again."
+  end
+
+  # Some exceptions, such as CaseClauseError, repeat what the customer typed, which may be a PIN.
+  defp hide_input(message, ""), do: message
+
+  defp hide_input(message, input) do
+    message = String.replace(message, inspect(input), "[FILTERED]")
+
+    # A shorter answer, such as "1", would hide unrelated parts of the message.
+    if String.length(input) >= 4, do: String.replace(message, input, "[FILTERED]"), else: message
   end
 
   # Every answered request restarts the clock on the whole session, not only on the value that changed.
   defp keep_alive(record, live, ttl) do
     values = %{@live => live, @init => true, @stack => Record.get(record, @stack, [])}
 
-    positions =
-      for key <- position_keys(live), value = Record.get(record, key), into: %{}, do: {key, value}
+    spots =
+      for key <- [@spots | Record.get(record, @spots, [])], value = Record.get(record, key), into: %{}, do: {key, value}
 
-    Record.set_many(record, Map.merge(values, positions), ttl: ttl)
+    Record.set_many(record, Map.merge(values, spots), ttl: ttl)
 
     if locale = Record.locale(record), do: Record.set_locale(record, locale, ttl: ttl)
-  end
-
-  defp position_keys(state_module) do
-    if function_exported?(state_module, :__page_key__, 0),
-      do: [truncate_key(state_module), state_module.__page_key__()],
-      else: [truncate_key(state_module)]
   end
 
   # A session has to outlive session_ttl when a redial may still resume it.
@@ -557,6 +563,12 @@ defmodule Ussd do
   defp lifetime(%__MODULE__{continuing_ttl: continuing_ttl}), do: max(session_ttl(), continuing_ttl)
 
   defp track(record, key, value), do: Record.set(record, key, value, ttl: session_ttl())
+
+  # The page of a list or the part of a long text, listed so that later screens keep it alive too.
+  defp track_spot(record, key, value) do
+    spots = Enum.uniq([key | Record.get(record, @spots, [])])
+    track_many(record, %{key => value, @spots => spots})
+  end
 
   defp track_many(record, values), do: Record.set_many(record, values, ttl: session_ttl())
 

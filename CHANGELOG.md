@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.1
+
+### Changed
+
+- `mix ussd.lint` only warns that a screen has just a `back` when it is the first screen. An
+  error screen that other screens open is fine, so `--strict` no longer fails because of one.
+- The guidelines for AI agents now say how to find the item a customer chose when the list
+  changed meanwhile, that `truncate` endings cannot be translated, when to use `--strict`, and
+  to keep answers out of your error logs.
+
+### Fixed
+
+- `truncate` no longer cuts a menu option in two, such as `0.` on one part and `Back` on the
+  next. A line that is too long for one part still breaks at a space.
+- The page of a list, and the part of a long text, last as long as the rest of the session.
+  Before, a customer who spent more than five minutes on later screens went back to page 1.
+- The default exception handler leaves what the customer just typed out of the log. Before, an
+  error such as `no case clause matching: "7391"` could show a PIN.
+- `mix ussd.lint` accepts a `continue: true` screen that you give by name.
+- `mix ussd.simulate` shows a `*` at the end of the answers.
+
 ## 0.4.0
 
 ### Added

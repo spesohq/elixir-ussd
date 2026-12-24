@@ -22,6 +22,7 @@ defmodule Mix.Tasks.Ussd.Lint do
   alias Ussd.FlowIntrospection
 
   @switches [strict: :boolean]
+  @dead_end "Has no transition/2, back/1 or terminate/0. Reaching this state will always raise Ussd.Exceptions.NextStateNotFoundError."
 
   @impl Mix.Task
   def run(args) do
@@ -60,6 +61,8 @@ defmodule Mix.Tasks.Ussd.Lint do
       Enum.reduce(roots, {[], [], MapSet.new()}, fn root, {errors, warnings, visited} ->
         walk(root, visited, errors, warnings)
       end)
+
+    warnings = Enum.reduce(roots, warnings, &check_root/2)
 
     unreached = Enum.reject(discover_states(), &(MapSet.member?(visited, &1) or continue_state?(&1)))
     reached_count = MapSet.size(visited)
@@ -114,7 +117,9 @@ defmodule Mix.Tasks.Ussd.Lint do
     back = module.__back__()
     terminate? = module.__terminate__?()
 
-    {errors, warnings} = check_reachability(module, transitions, back, terminate?, errors, warnings)
+    # The answer on a `continue: true` state is read by its confirm/0 function, not by rules.
+    dead_end? = transitions == [] and back == nil and not terminate? and not continue_state?(module)
+    errors = if dead_end?, do: [{module, @dead_end} | errors], else: errors
 
     errors =
       for {macro, decision} <- decisions(module), not FlowIntrospection.decision?(decision), reduce: errors do
@@ -139,20 +144,22 @@ defmodule Mix.Tasks.Ussd.Lint do
     Enum.concat([transitions, back || [], truncate || [], paginate || []])
   end
 
-  defp check_reachability(module, [], nil, false, errors, warnings) do
-    message = "Has no transition/2, back/1 or terminate/0. Reaching this state will always raise Ussd.Exceptions.NextStateNotFoundError."
-    {[{module, message} | errors], warnings}
+  # Every other screen is opened from one that back can return to.
+  defp check_root(module, warnings) do
+    if FlowIntrospection.state_module?(module) and only_back?(module) do
+      message =
+        "Only has back/1, with no transition/2 or terminate/0. As the first screen it has nothing to " <>
+          "go back to, so any answer raises NextStateNotFoundError."
+
+      [{module, message} | warnings]
+    else
+      warnings
+    end
   end
 
-  defp check_reachability(module, [], back, false, errors, warnings) when not is_nil(back) do
-    message =
-      "Only has back/1, with no transition/2 or terminate/0. Reaching this state will raise " <>
-        "NextStateNotFoundError whenever the back-navigation stack is empty."
-
-    {errors, [{module, message} | warnings]}
+  defp only_back?(module) do
+    module.__transitions__() == [] and module.__back__() != nil and not module.__terminate__?()
   end
-
-  defp check_reachability(_module, _transitions, _back, _terminate?, errors, warnings), do: {errors, warnings}
 
   defp check_transition(module, {decision, to, _callback}, {seen, errors, warnings, visited}) do
     key = FlowIntrospection.describe_decision(decision)

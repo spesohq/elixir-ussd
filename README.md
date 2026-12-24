@@ -16,7 +16,7 @@ or newer.
 ```elixir
 def deps do
   [
-    {:ussd, "~> 0.4.0"}
+    {:ussd, "~> 0.4.1"}
   ]
 end
 ```

@@ -55,13 +55,13 @@ Then write the flow down before coding: each screen, its text, and where each an
 - Store money as whole pesewas in an integer column, never as a float. Store phone numbers in one format: Speso sends `233244123456`.
 - Save the price on the order, so later price changes do not alter it.
 - Calculate prices on the server when you create the order. Decisions in a `transition` are built when the app compiles, so check limits that come from runtime config in a custom decision. See `references/advanced-features.md`.
-- To choose from a list, find the item by its position in the same ordered query the screen used, and check it belongs to this customer.
+- To choose from a list, save the IDs in the order the customer saw them, and find the answer in those. Never count again in a new query: if an item was removed meanwhile, the customer gets the wrong one. See `references/advanced-features.md`.
 
 ## 4. Identify customers and protect PINs
 
 - `Ussd.Context.gid/1` is the phone number. Trust it only after checking the request signature.
 - Store a PIN hashed, with a library such as `pbkdf2_elixir` or `bcrypt_elixir`. Never log it, and add `redact: true` to the schema field.
-- Phoenix logs request parameters at the debug level, and `input` holds the PIN. Add `config :phoenix, :filter_parameters, ["password", "input"]`.
+- Phoenix logs request parameters at the debug level, and `input` holds the PIN. Add `config :phoenix, :filter_parameters, ["password", "input"]`. Error messages can repeat an answer too, such as `no case clause matching: "7391"`, so do not log `Exception.message/1` from your own exception handler without removing the input.
 - If a PIN must wait between two screens, such as "enter it again", use `set_encrypted/4` with a short `ttl:`, then forget it.
 - Limit wrong PINs for each phone number, not each session, because redialing starts a new session. Keep `failed_pin_attempts` and `pin_locked_until` on the customer, increase the count with `Repo.update_all(query, inc: [...])` before checking the PIN, so calls at the same time cannot get extra guesses. Reset both after a correct PIN.
 
@@ -121,7 +121,7 @@ Speso sends `session_id`, `msisdn`, `network` (`MTN`, `VOD` or `ATL`), `input` a
 - When the phone number matters, post signed requests to your endpoint with a helper like the one below. Use one `session_id` for each call.
 - `Ussd.Responses.Speso` returns `"message"` and `"action"`. `"action"` is `"prompt"` while the session is open and `"end"` on the last screen.
 - Fake the API with `Req.Test`, so tests never call Speso.
-- Finish with `mix ussd.lint` and `mix test`. Lint cannot see where an action leads, so it may warn that those screens are unreachable.
+- Finish with `mix ussd.lint` and `mix test`. Lint cannot see where an action leads, so it may warn that those screens are not reached.
 
 ```elixir
 defp dial(conn, session_id, phone, input \\ "") do
@@ -141,7 +141,7 @@ end
 
 Give the user this list. Do not deploy or use live keys yourself unless they ask.
 
-- The live API key, the USSD secret and the webhook secret are read in `config/runtime.exs`, not kept in the code.
+- The live API key, the USSD secret, the webhook secret and `:ussd, :encryption_key` are read in `config/runtime.exs`, not kept in the code.
 - Migrations have run, and the job queue is running.
 - Sessions are in memory by default, so a restart ends open calls and a second node cannot see them. With more than one node, set a shared `Ussd.Cache`.
 - The USSD callback URL is set on the extension, and the webhook URL is set on the Developer page. Both use `https://`.

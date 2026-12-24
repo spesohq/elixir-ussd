@@ -69,6 +69,7 @@ defmodule Ussd.EdgeCaseTest do
     alias Ussd.Decisions.{Equal, Fallback}
 
     paginate next: Equal.new("#"), previous: Equal.new("*")
+    transition Equal.new("9"), to: Ussd.EdgeCaseTest.Amount
     transition Fallback.new(), to: __MODULE__
 
     @impl Ussd.Pagination
@@ -97,6 +98,45 @@ defmodule Ussd.EdgeCaseTest do
 
     @impl Ussd.State
     def render(_context), do: raise("broken")
+  end
+
+  defmodule EchoesInput do
+    use Ussd.State, initial: true
+
+    @impl Ussd.State
+    def render(context) do
+      case Ussd.Context.input(context) do
+        "" -> Menu.build()
+      end
+    end
+  end
+
+  defmodule BackOnly do
+    use Ussd.State
+
+    back Ussd.Decisions.Fallback.new()
+
+    @impl Ussd.State
+    def render(_context), do: Menu.build() |> Menu.text("Try again")
+  end
+
+  defmodule OpensBackOnly do
+    use Ussd.State, initial: true
+
+    transition Ussd.Decisions.Fallback.new(), to: Ussd.EdgeCaseTest.BackOnly
+
+    @impl Ussd.State
+    def render(_context), do: Menu.build() |> Menu.text("Question")
+  end
+
+  defmodule Resume do
+    use Ussd.State, continue: true
+
+    @impl Ussd.ContinueState
+    def confirm, do: Ussd.Decisions.Equal.new("1")
+
+    @impl Ussd.State
+    def render(_context), do: Menu.build() |> Menu.text("Continue?")
   end
 
   defmodule BrokenCache do
@@ -204,6 +244,46 @@ defmodule Ussd.EdgeCaseTest do
 
     assert_see(test, "Page 2")
     assert Record.locale(record) == "fr"
+  end
+
+  test "later screens keep the page of a list" do
+    Application.put_env(:ussd, :session_ttl, 2)
+    on_exit(fn -> Application.delete_env(:ussd, :session_ttl) end)
+
+    test = build(Home) |> start() |> input("3") |> input("#") |> input("9") |> assert_see("Enter amount")
+
+    test =
+      Enum.reduce(1..3, test, fn _count, test ->
+        Process.sleep(900)
+        input(test, "x")
+      end)
+
+    test |> input("0") |> assert_see("Page 2")
+  end
+
+  test "the default exception handler does not log what the customer typed" do
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        build(EchoesInput) |> start("7391") |> assert_see("Something went wrong")
+      end)
+
+    assert log =~ "no case clause matching"
+    assert log =~ "[FILTERED]"
+    refute log =~ "7391"
+  end
+
+  test "lint only warns about a back-only screen when it comes first" do
+    assert {[], [{BackOnly, "Only has back/1" <> _rest}], 1} = Mix.Tasks.Ussd.Lint.check([BackOnly])
+    assert {[], [], 2} = Mix.Tasks.Ussd.Lint.check([OpensBackOnly])
+  end
+
+  test "lint accepts a resume screen given by name" do
+    assert {[], [], 1} = Mix.Tasks.Ussd.Lint.check([Resume])
+  end
+
+  test "the simulator shows every key that was pressed" do
+    output = capture_io("3\n*\n:exit\n", fn -> Mix.Tasks.Ussd.Simulate.run([inspect(Home)]) end)
+    assert output =~ "*3**#"
   end
 
   test "a counter starts again after it expired" do

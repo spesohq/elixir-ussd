@@ -12,7 +12,7 @@ Create modules with the generators, then check your work:
 
 - `mix ussd.gen.state Welcome --initial` creates a first screen. Drop `--initial` for any other screen, or use `--continue` for one that asks to resume.
 - `mix ussd.gen.action`, `ussd.gen.decision`, `ussd.gen.response`, `ussd.gen.configurator` and `ussd.gen.exception_handler` create the other modules.
-- `mix ussd.lint` finds dead ends and broken transitions. Run it after every change to a flow. If the flow starts with an action, name that action. Lint cannot see where an action leads, so it may warn that those screens are not reached, but it still checks them for errors.
+- `mix ussd.lint` finds dead ends and broken transitions. Run it after every change to a flow. If the flow starts with an action, name that action. Lint cannot see where an action leads, so it may warn that those screens are not reached, but it still checks them for errors. Use `--strict` in CI only if no flow passes through an action. Otherwise the "not reached" warnings always make it fail.
 - `mix ussd.graph MyApp.Ussd.States.Welcome` prints the flow as a Mermaid diagram.
 - Add `:ussd` to `import_deps` in `.formatter.exs`, so `mix format` keeps `transition`, `back` and the others without brackets.
 - `mix ussd.simulate` is interactive. Leave it to the user, and use `Ussd.Test` instead.
@@ -86,7 +86,7 @@ end
 ```
 
 - Transitions are checked from top to bottom and the first match wins, so put `Fallback` last.
-- For wrong answers, use an error screen with `back Fallback.new()`, as above. Lint warns that it only has `back`. That is expected if every way in is a `transition`.
+- For wrong answers, use an error screen with `back Fallback.new()`, as above.
 - Every screen needs a `transition`, `back` or `terminate`. An answer that matches nothing ends the session with an error.
 - Save answers in a transition `callback:`, not in `render/1`. `render/1` can run more than once.
 - Write callbacks as `&Module.function/arity`, taking 0 or 1 arguments. An inline `fn` does not compile there.
@@ -126,7 +126,9 @@ end
 ## Long content
 
 - For lists, add `use Ussd.Pagination, per_page: 5` and `paginate next: ..., previous: ...`. Return the whole list from `get_items/1`, then pass `page: current_page(context), per_page: 5` to `Ussd.Menu.listing/3`.
-- For long text, use `truncate limit: 160, ending: "#. More", more: Equal.new("#")`.
+- For long text, use `truncate limit: 160, ending: "#. More", more: Equal.new("#")`. A line that fits in one part is never cut.
+- `ending` is fixed text that cannot be translated. In an app with more than one language, use one without words, such as `"#. >>"`.
+- `back` and `transition` work on every part, so a customer can choose an option before seeing it. Put a menu that costs money on its own screen, after the text.
 
 ## Handling the request
 
@@ -140,7 +142,7 @@ Ussd.Context.new(session_id, phone_number, input || "")
 ```
 
 - `Ussd.Context.new/3` takes strings. Input is an empty string on the first request.
-- Without an exception handler, the error is logged and the customer sees a generic message. With your own handler, log the error yourself.
+- Without an exception handler, the error is logged and the customer sees a generic message. With your own handler, log the error yourself, but leave out what the customer typed: it may be a PIN.
 - Match the response module to the provider: `Speso`, `AfricasTalking`, `Arkesel`, `Moolre`, `Nalo` or `Nsano`, all in `Ussd.Responses`.
 - `Ussd.use_continuing_state/4` lets a customer resume after a dropped call.
 

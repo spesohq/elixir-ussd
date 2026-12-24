@@ -33,7 +33,22 @@ defmodule MyApp.Ussd.States.Bundles do
 end
 ```
 
-In real apps, `get_items/1` reads the database in a fixed order. The action finds the item by its position in the same query. It returns the error screen if the answer is not a whole number or there is no such item. `back` works across actions, because only screens are remembered. A list opens on the page the customer last saw in that session.
+In real apps, `get_items/1` reads the database in a fixed order. An item can be removed while the customer is choosing, which moves the others up. So save the IDs the customer sees, and find the answer in those:
+
+```elixir
+# In render/1, the one thing to save there. Running it twice does no harm.
+Ussd.Record.set(record, "bundle_ids", Enum.map(bundles, & &1.id), ttl: 3600)
+
+# In the action
+with {position, ""} when position > 0 <- Integer.parse(Ussd.Context.input(context)),
+     id when id != nil <- Enum.at(Ussd.Record.get(record, "bundle_ids", []), position - 1) do
+  Repo.get(Bundle, id)
+else
+  _no_match -> nil
+end
+```
+
+Use one query for both the names and the IDs. If the result is `nil`, return a screen that says the item is not available. `back` works across actions, because only screens are remembered. A list opens on the page the customer last saw in that session.
 
 `Ussd.Record` also has `has?/3`, `set_many/3`, `get_many/4`, `increment/4`, `forget/3` and `forget_many/3`.
 

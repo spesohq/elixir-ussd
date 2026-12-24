@@ -131,10 +131,13 @@ defmodule Mix.Tasks.Ussd.Simulate do
             loop(reset(state))
 
           true ->
-            loop(%{state | input: reply, dialed: String.trim("#{state.dialed}*#{reply}", "*")})
+            loop(%{state | input: reply, dialed: dial(state.dialed, reply)})
         end
     end
   end
+
+  defp dial("", reply), do: reply
+  defp dial(dialed, reply), do: "#{dialed}*#{reply}"
 
   defp reset(state), do: %{state | uid: random_id(), input: "", dialed: ""}
   defp exit_command?(reply), do: String.downcase(reply) in [":exit", "exit"]

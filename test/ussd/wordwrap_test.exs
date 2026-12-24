@@ -12,6 +12,13 @@ defmodule Ussd.WordwrapTest do
     assert Wordwrap.chunks("1.Airtime\n2.Data\n3.Bills\n4.Help", 18) == ["1.Airtime\n2.Data", "3.Bills\n4.Help"]
   end
 
+  test "never cuts a menu option that fits in one part" do
+    assert Wordwrap.chunks("This is long text\n1. Buy now\n0. Back", 21) == ["This is long text", "1. Buy now\n0. Back"]
+    assert Wordwrap.chunks("Café moulu très fin\n1. Acheter\n0. Retour", 22) == ["Café moulu très fin", "1. Acheter\n0. Retour"]
+    assert Wordwrap.chunks("Beans\none two three four\n1. Buy", 17) == ["Beans\none two", "three four\n1. Buy"]
+    assert Wordwrap.chunks("Beans\r\n1. Buy now\r\n0. Back", 12) == ["Beans", "1. Buy now", "0. Back"]
+  end
+
   test "counts characters, not bytes" do
     assert Wordwrap.chunks("éééé éé", 4) == ["éééé", "éé"]
   end
